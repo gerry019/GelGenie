@@ -68,13 +68,19 @@ quick_seg = "gelgenie.segmentation.evaluation:segmentation_pipeline"
 export_model = "gelgenie.model_packaging:export_model"
 
 [tool.setuptools.packages.find]
+# Namespace discovery so the config folders below count as (data-only) packages; without it setuptools warns
+# that they are importable but missing from the package list.
 include = ["gelgenie*"]  # leaves out figures_and_plots
-exclude = ["gelgenie.legacy*"]  # kept in the repo for reference only, never installed
-namespaces = false
+exclude = [
+    "gelgenie.legacy*",  # kept in the repo for reference only, never installed
+    "gelgenie.scripts*",  # one-off analysis scripts, run from the repo
+    "gelgenie.model_packaging.bioimage_io*",  # dev scripts with hardcoded paths, plus ImageJ macros linked from the README
+    "gelgenie.segmentation.training.config_files.prototyping_configs",
+    "gelgenie.segmentation.training.config_files.training_configs*",
+]
+namespaces = true
 
 # Non-Python files read at runtime
 [tool.setuptools.package-data]
-"gelgenie.segmentation.training" = [
-    "config_files/defaults/*.toml",
-    "config_files/final_paper_configs/*.toml",
-]
+"gelgenie.segmentation.training.config_files.defaults" = ["*.toml"]
+"gelgenie.segmentation.training.config_files.final_paper_configs" = ["*.toml"]
