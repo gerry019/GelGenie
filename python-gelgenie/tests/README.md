@@ -40,3 +40,19 @@ pytest tests/test_real_model.py
 
 `GELGENIE_TEST_DATA_DIR` must contain `test_images/` and `test_masks/`. The band Dice threshold defaults to 0.8
 (`GELGENIE_TEST_MIN_DICE`). The 3-class C2026 model scores 0.859 on the 8 `matthew_gels` test gels.
+
+## To do: GitHub runners
+
+`.github/workflows/python-tests.yml` runs everything except `needs_data` on CPU for each push. Still to set up:
+
+- [ ] **Real-model workflow**, run by hand (`workflow_dispatch`) or nightly rather than on every push, so pushes stay fast:
+  - [ ] Download the public 2-class checkpoints from Hugging Face (`mattaq/GelGenie-Universal-Dec-2023`,
+        `mattaq/GelGenie-Universal-FineTune-May-2024`) and cache them between runs (`actions/cache`).
+  - [ ] Provide a few small labelled gels: either commit them under `tests/` or fetch specific files from the
+        Zenodo dataset ([10.5281/zenodo.13218469](https://doi.org/10.5281/zenodo.13218469)).
+  - [ ] Point `GELGENIE_TEST_MODEL_DIR` / `GELGENIE_TEST_DATA_DIR` at them and set a Dice floor per model
+        (`GELGENIE_TEST_MIN_DICE`).
+  - [ ] 3-class model: not public yet. Either host it in a private Hugging Face repo with an access token stored
+        as a GitHub secret, or add it once it is released.
+- [ ] **MPS:** keep the `mps` tests local for now. As far as we know, GitHub's Apple Silicon runners don't expose
+      the GPU to PyTorch; check before relying on them.
