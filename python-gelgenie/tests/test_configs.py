@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Training configuration: shipped configs, defaults and the CLI > config file > defaults priority order."""
+
+from pathlib import Path
+
+import pytest
+import toml
+
+from gelgenie.segmentation.networks import available_models
+from gelgenie.segmentation.training import environment_setup as es
+
+CONFIG_DIR = Path(es.training_folder) / 'config_files'
+SHIPPED_CONFIGS = sorted((CONFIG_DIR / 'final_paper_configs').glob('*.toml'))
+
+
+def minimal_config(**training):
+    return {'experiment_name': 'test', 'base_dir': 'runs',
+            'processing': {'base_hardware': 'PC', 'device': 'cpu'},
+            'data': {'dir_train_img': 'i', 'dir_train_mask': 'm', 'dir_val_img': 'vi', 'dir_val_mask': 'vm'},
+            'model': {'model_name': 'smp_unet', 'classes': 3},
+            'training': dict(training)}
+
+
+@pytest.mark.parametrize('path', SHIPPED_CONFIGS, ids=lambda p: p.stem)
+def test_shipped_config_is_complete_and_valid(path):
+    params = es.apply_defaults(toml.load(path))
+    es.environment_checks(params)
+    assert params['model']['model_name'] in available_models
+
+
+@pytest.mark.parametrize('user', ['matthew', 'kiros'])
+def test_user_default_config_uses_a_registered_model(user):
+    assert es.get_user_config(user)['model']['model_name'] in available_models
+
+
+def test_undefined_required_values_raise():
+    config = minimal_config()
+    del config['data']['dir_train_img']
+    with pytest.raises(RuntimeError, match='dir_train_img'):
+        es.apply_defaults(config)
+
+
+def test_config_file_values_override_defaults():
+    params = es.apply_defaults(minimal_config(epochs=600, optimizer_type='rmsprop'))
+    assert params['training']['epochs'] == 600
+    assert params['training']['optimizer_type'] == 'rmsprop'
+    assert params['training']['lr'] == es.global_default_config['training']['lr']
+
+
+def test_cli_option_overrides_only_that_value():
+    config = minimal_config(epochs=600, optimizer_type='rmsprop')
+    config.update(es.cli_sort_and_classify({'lr': 1e-3}))  # mirrors routine_training.segmentation_network_trainer
+    params = es.apply_defaults(config)
+    assert params['training']['lr'] == 1e-3
+    assert params['training']['epochs'] == 600
+    assert params['training']['optimizer_type'] == 'rmsprop'
+
+
+@pytest.mark.parametrize('option, section', [
+    ('lr', 'training'),
+    ('model_cleanup_frequency', 'training'),
+    ('validation', 'data'),  # CLI name for the val_percent setting
+])
+def test_cli_options_reach_their_section(option, section):
+    assert option in es.cli_sort_and_classify({option: 1}).get(section, {})
+
+
+def test_apply_defaults_leaves_global_defaults_unchanged():
+    before = toml.dumps(es.global_default_config)
+    es.apply_defaults(minimal_config(epochs=600))
+    assert toml.dumps(es.global_default_config) == before
+
+
+def test_defaults_cover_every_training_setting_the_trainer_reads():
+    training = es.global_default_config['training']
+    for key in ('model_cleanup_frequency', 'model_cleanup_metric', 'checkpoint_frequency', 'restart_wandb'):
+        assert key in training, key
+
+
+def test_padding_off_forces_batch_size_of_one():
+    config = minimal_config()
+    config['data'].update(padding=False, batch_size=4)
+    params = es.apply_defaults(config)
+    es.environment_checks(params)
+    assert params['data']['batch_size'] == 1
+
+
+def test_split_training_dataset_can_be_enabled():
+    config = minimal_config()
+    del config['data']['dir_val_img'], config['data']['dir_val_mask']
+    config['data']['split_training_dataset'] = True
+    es.environment_checks(es.apply_defaults(config))

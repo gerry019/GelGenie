@@ -166,11 +166,22 @@ These commands can be run from anywhere using a command line terminal.  They dir
     - **Thesis development version:** ONNX export requires additional packages, which can be installed using `pip install -e ".[onnx]"`.
 - The former EDDIE cluster commands `pull_model` and `gen_eddie_qsub` are no longer installed.  They are kept in `gelgenie/legacy/eddie/eddie_tools.py`.
 
+## Running the Tests
+
+The test suite lives in `tests/` and uses synthetic gels, so no data download is needed. Install the test extra and run pytest from the `python-gelgenie` directory:
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+See [tests/README.md](tests/README.md) for what each file covers, the ground rules for writing tests and how to run the optional checks against a real model.
+
 ## Developing new Models and Features
 
 New contributions to improve or add additional functionality is welcome!  Some ideas on things to improve could include:
 
-- Unit tests to ensure new changes do not break any existing functionality
+- More tests to ensure new changes do not break any existing functionality
 - New architectures or loss functions to improve segmentation performance
 - New data augmentation techniques to improve model generalization
 - New evaluation metrics or visualizations to better understand model performance

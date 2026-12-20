@@ -58,7 +58,7 @@ Package root is `python-gelgenie/gelgenie/`, split into:
   maintained: `data_scripts/` (incl. the `data_split.py` that moves files on import), `eddie/`,
   `nnunet_scripting_analysis/`, `notebook_testing_and_evaluation/`. Never import these to "test" them.
 
-Sibling non-package dir `figures_and_plots/` (`nat_comms_2025_figures/` = the original paper's
+Sibling non-package dirs: `tests/` (pytest suite, see below) and `figures_and_plots/` (`nat_comms_2025_figures/` = the original paper's
 analysis, `other_visualizations/`) is reproducibility material, not part of the installed package.
 
 ### Install & run
@@ -78,6 +78,11 @@ CLI entry points:
 | `gelseg_train`   | Train a segmentation model                 |
 | `quick_seg`      | Run inference / evaluation on a folder     |
 | `export_model`   | Export a model (e.g. to TorchScript)       |
+
+**Tests:** `pip install -e ".[dev]"` then `pytest` from `python-gelgenie/` (~30 s, synthetic gels only). Rules
+are in `tests/README.md`: tests write only to `tmp_path`, never import modules wholesale, and known bugs are
+**left failing** (no xfail/skip): the red tests are the current bug list. CI: `.github/workflows/python-tests.yml`
+(CPU, skips `needs_data`). Real-model checks: set `GELGENIE_TEST_MODEL_DIR` / `GELGENIE_TEST_DATA_DIR`.
 
 **Training is TOML-config-driven.** Configs live under `segmentation/training/config_files/`.
 Parameters are merged in priority order: **CLI flags > `--parameter_config` > `--user_default_config`

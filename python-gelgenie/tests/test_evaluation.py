@@ -1,0 +1,139 @@
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Evaluation: Dice metrics, the segment_and_quantitate / segment_and_plot pipelines and the quick_seg CLI.
+
+A ThresholdModel recovers the synthetic masks exactly, so a correct pipeline must report perfect scores and
+reproduce the ground-truth masks pixel for pixel (which also checks padding and unpadding).
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+import tifffile
+import torch
+from PIL import Image
+
+from conftest import ThresholdModel
+from gelgenie.segmentation.evaluation.core_functions import segment_and_plot, segment_and_quantitate
+from gelgenie.segmentation.helper_functions.dice_score import dice_coeff, multiclass_dice_coeff
+
+
+def test_dice_hand_calculated_values():
+    a = torch.zeros(4, 4)
+    b = torch.zeros(4, 4)
+    a[0, :4] = 1  # 4 pixels
+    b[0, 2:4] = 1
+    b[1, :2] = 1  # 4 pixels, 2 overlapping
+    assert dice_coeff(a, b).item() == pytest.approx(0.5, abs=1e-5)
+    assert dice_coeff(a, a).item() == pytest.approx(1.0, abs=1e-5)
+    assert dice_coeff(torch.zeros(4, 4), torch.zeros(4, 4)).item() == pytest.approx(1.0)
+
+
+def test_multiclass_dice_averages_classes():
+    pred = torch.zeros(1, 2, 4, 4)
+    true = torch.zeros(1, 2, 4, 4)
+    pred[0, 0, 0, :2] = 1
+    true[0, 0, 0, :2] = 1  # class 0 perfect
+    pred[0, 1, 1, :2] = 1
+    true[0, 1, 2, :2] = 1  # class 1 no overlap
+    assert multiclass_dice_coeff(pred, true).item() == pytest.approx(0.5, abs=1e-5)
+
+
+def read_metric(output, name, model='model'):
+    table = pd.read_csv(output / 'metrics' / f'{name}.csv', index_col='Image')
+    return table.loc['mean', model]
+
+
+@pytest.mark.parametrize('num_classes', [2, 3])
+def test_quantitation_with_perfect_model(make_gel_set, tmp_path, num_classes):
+    image_dir, mask_dir, names = make_gel_set(num_classes=num_classes, shapes=[(96, 128), (95, 130)])
+    output = tmp_path / 'out'
+    segment_and_quantitate([ThresholdModel(num_classes)], ['model'], str(image_dir), str(mask_dir), str(output),
+                           num_classes=num_classes)
+    for metric in ('Foreground Dice Score', 'Band Dice Score', 'Precision', 'Recall', 'Foreground F1'):
+        assert read_metric(output, metric) == pytest.approx(1.0, abs=1e-4), metric
+    if num_classes == 3:
+        assert read_metric(output, 'Well Dice Score') == pytest.approx(1.0, abs=1e-4)
+    assert read_metric(output, 'Hausdorff Distance') == 0
+    for name in names:
+        saved = tifffile.imread(output / 'model' / f'{name}_raw_mask.tif')
+        assert np.array_equal(saved, tifffile.imread(mask_dir / f'{name}.tif'))
+        assert (output / 'model' / f'{name}_confidence_map.tif').exists()
+
+
+@pytest.mark.parametrize('num_classes', [2, 3])
+def test_quantitation_alongside_classical_methods(make_gel_set, tmp_path, num_classes):
+    image_dir, mask_dir, _ = make_gel_set(num_classes=num_classes, noise=0.03)
+    output = tmp_path / 'out'
+    segment_and_quantitate([ThresholdModel(num_classes)], ['model'], str(image_dir), str(mask_dir), str(output),
+                           run_classical_techniques=True, num_classes=num_classes)
+    table = pd.read_csv(output / 'metrics' / 'Foreground Dice Score.csv', index_col='Image')
+    assert list(table.columns) == ['model', 'watershed', 'multiotsu']
+    assert table.loc['mean', 'model'] == pytest.approx(1.0, abs=1e-4)
+
+
+class EmptyModel(ThresholdModel):
+    def forward(self, x):
+        out = super().forward(x)
+        out[:, 0] = 100.0  # everything predicted as background
+        return out
+
+
+def test_metrics_stay_finite_when_nothing_is_predicted(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(num_classes=2)
+    output = tmp_path / 'out'
+    segment_and_quantitate([EmptyModel(2)], ['model'], str(image_dir), str(mask_dir), str(output), num_classes=2)
+    assert read_metric(output, 'Foreground Dice Score') == pytest.approx(0.0, abs=1e-4)
+    assert np.isfinite(read_metric(output, 'Hausdorff Distance'))
+
+
+def test_segment_and_plot_reproduces_masks(make_gel_set, tmp_path):
+    image_dir, mask_dir, names = make_gel_set(num_classes=3)
+    output = tmp_path / 'out'
+    segment_and_plot([ThresholdModel(3)], ['model'], str(image_dir), str(output))
+    for name in names:
+        saved = tifffile.imread(output / 'model' / f'{name}_raw_mask.tif')
+        assert np.array_equal(saved, tifffile.imread(mask_dir / f'{name}.tif'))
+    assert len(list((output / 'method_comparison').glob('*.png'))) == len(names)
+
+
+@pytest.mark.parametrize('function', ['segment_and_plot', 'segment_and_quantitate'])
+def test_requested_map_colours_are_used(make_gel_set, tmp_path, function):
+    image_dir, mask_dir, names = make_gel_set(num_classes=3, n=1)
+    output = tmp_path / 'out'
+    colours = dict(band_colour=(10, 20, 30), well_colour=(200, 100, 50))
+    if function == 'segment_and_plot':
+        segment_and_plot([ThresholdModel(3)], ['model'], str(image_dir), str(output), **colours)
+    else:
+        segment_and_quantitate([ThresholdModel(3)], ['model'], str(image_dir), str(mask_dir), str(output),
+                               num_classes=3, **colours)
+    mask = tifffile.imread(mask_dir / f'{names[0]}.tif')
+    rgba = np.array(Image.open(output / 'model' / f'{names[0]}_map_only.png'))
+    assert tuple(rgba[mask == 1][0][:3]) == colours['band_colour']
+    assert tuple(rgba[mask == 2][0][:3]) == colours['well_colour']
+    assert (rgba[mask == 0][:, 3] == 0).all()  # background transparent
+
+
+def test_test_time_augmentation_keeps_a_perfect_result(make_gel_set, tmp_path):
+    image_dir, mask_dir, names = make_gel_set(num_classes=3, n=1)
+    output = tmp_path / 'out'
+    segment_and_quantitate([ThresholdModel(3)], ['model'], str(image_dir), str(mask_dir), str(output),
+                           multi_augment=True, num_classes=3)
+    assert read_metric(output, 'Foreground Dice Score') == pytest.approx(1.0, abs=1e-4)
+
+
+@pytest.mark.parametrize('single_image', [False, True])
+def test_quick_seg_cli(make_gel_set, make_experiment, tmp_path, single_image):
+    from click.testing import CliRunner
+    from gelgenie.segmentation.evaluation import segmentation_pipeline
+    image_dir, _, names = make_gel_set(num_classes=3)
+    folder, _ = make_experiment({'model_name': 'dummy', 'classes': 3}, epochs=(1,), name='exp')
+    target = image_dir / f'{names[0]}.tif' if single_image else image_dir
+    output = tmp_path / 'out'
+    result = CliRunner().invoke(segmentation_pipeline, ['-me', 'exp', '1', '-p', str(folder.parent),
+                                                        '-i', str(target), '-o', str(output)])
+    assert result.exit_code == 0, result.output + repr(result.exception)
+    produced = sorted(p.name for p in (output / 'exp').glob('*_raw_mask.tif'))
+    expected = names[:1] if single_image else names
+    assert produced == sorted(f'{n}_raw_mask.tif' for n in expected)

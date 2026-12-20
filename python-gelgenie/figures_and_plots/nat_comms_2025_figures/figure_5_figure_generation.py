@@ -9,7 +9,8 @@ import os
 import matplotlib.pyplot as plt
 from matplotlib import patches
 from collections import OrderedDict
-from gelgenie.segmentation.helper_functions.segmentation_postprocessing import (find_nearest_points, find_super_groups,
+# segmentation_postprocessing.py lives next to this script
+from segmentation_postprocessing import (find_nearest_points, find_super_groups,
                                                                                 fill_in_bands, separate_into_columns,
                                                                                 merge_band_groups,
                                                                                 first_round_band_analysis,

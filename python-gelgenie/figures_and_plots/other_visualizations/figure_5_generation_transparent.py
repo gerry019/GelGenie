@@ -11,7 +11,9 @@ import os
 import matplotlib.pyplot as plt
 from matplotlib import patches
 from collections import OrderedDict
-from gelgenie.segmentation.helper_functions.segmentation_postprocessing import (find_nearest_points, find_super_groups,
+import sys
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, 'nat_comms_2025_figures'))
+from segmentation_postprocessing import (find_nearest_points, find_super_groups,
                                                                                 fill_in_bands, separate_into_columns,
                                                                                 merge_band_groups,
                                                                                 first_round_band_analysis,

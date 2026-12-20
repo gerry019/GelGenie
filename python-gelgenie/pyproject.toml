@@ -57,6 +57,8 @@ onnx = [
 # Plots in figures_and_plots and the legacy nnU-Net scripts
 plotting = ["seaborn>=0.13"]
 all = ["gelgenie[wandb,onnx,plotting]"]
+# Test suite (python-gelgenie/tests)
+dev = ["pytest>=8"]
 
 [project.urls]
 Homepage = "https://github.com/mattaq31/GelGenie"
@@ -84,3 +86,13 @@ namespaces = true
 [tool.setuptools.package-data]
 "gelgenie.segmentation.training.config_files.defaults" = ["*.toml"]
 "gelgenie.segmentation.training.config_files.final_paper_configs" = ["*.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: takes more than a few seconds (training runs, full evaluation)",
+    "onnx: needs the onnx extra",
+    "mps: needs an Apple Silicon GPU",
+    "needs_data: needs a real model and labelled gels, see tests/test_real_model.py",
+]
