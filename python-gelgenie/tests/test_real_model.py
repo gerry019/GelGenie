@@ -1,16 +1,13 @@
 # SPDX-FileCopyrightText: The GelGenie Authors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Checks against a real trained model and real labelled gels. Skipped unless both are configured:
+"""Checks against a real trained model and real labelled gels. Skipped unless both are given:
 
-    GELGENIE_TEST_MODEL_DIR   experiment folder (config.toml, checkpoints/, training_logs/)
-    GELGENIE_TEST_DATA_DIR    folder containing test_images/ and test_masks/ (e.g. .../zenodo_oct_2026/matthew_gels)
-    GELGENIE_TEST_MIN_DICE    optional, minimum mean band Dice (default 0.8)
+    pytest tests/test_real_model.py --model-dir /path/to/experiment --data-dir /path/to/matthew_gels
 
 The model and data are only read; all outputs go to pytest's tmp_path.
 """
 
-import os
 from pathlib import Path
 
 import pandas as pd
@@ -20,28 +17,29 @@ import toml
 from gelgenie.segmentation.evaluation import model_eval_load
 from gelgenie.segmentation.evaluation.core_functions import segment_and_quantitate
 
-MODEL_DIR = os.environ.get('GELGENIE_TEST_MODEL_DIR')
-DATA_DIR = os.environ.get('GELGENIE_TEST_DATA_DIR')
-
-pytestmark = [
-    pytest.mark.needs_data,
-    pytest.mark.skipif(not (MODEL_DIR and DATA_DIR),
-                       reason='set GELGENIE_TEST_MODEL_DIR and GELGENIE_TEST_DATA_DIR to run'),
-]
+pytestmark = pytest.mark.needs_data
 
 
-def test_best_epoch_checkpoint_exists_and_loads():
-    model = model_eval_load(MODEL_DIR, 'best')
-    classes = toml.load(Path(MODEL_DIR) / 'config.toml')['model']['classes']
-    assert model.n_classes == classes
+@pytest.fixture
+def real_paths(request):
+    model_dir, data_dir = request.config.getoption('--model-dir'), request.config.getoption('--data-dir')
+    if not (model_dir and data_dir):
+        pytest.skip('pass --model-dir and --data-dir to run')
+    return Path(model_dir), Path(data_dir)
+
+
+def test_best_epoch_checkpoint_exists_and_loads(real_paths):
+    model_dir, _ = real_paths
+    model = model_eval_load(str(model_dir), 'best')
+    assert model.n_classes == toml.load(model_dir / 'config.toml')['model']['classes']
 
 
 @pytest.mark.slow
-def test_band_dice_on_labelled_test_gels(tmp_path):
-    classes = toml.load(Path(MODEL_DIR) / 'config.toml')['model']['classes']
-    model = model_eval_load(MODEL_DIR, 'best')
+def test_band_dice_on_labelled_test_gels(real_paths, request, tmp_path):
+    model_dir, data_dir = real_paths
+    classes = toml.load(model_dir / 'config.toml')['model']['classes']
     output = tmp_path / 'out'
-    segment_and_quantitate([model], ['model'], str(Path(DATA_DIR) / 'test_images'),
-                           str(Path(DATA_DIR) / 'test_masks'), str(output), num_classes=classes)
+    segment_and_quantitate([model_eval_load(str(model_dir), 'best')], ['model'], str(data_dir / 'test_images'),
+                           str(data_dir / 'test_masks'), str(output), num_classes=classes)
     table = pd.read_csv(output / 'metrics' / 'Band Dice Score.csv', index_col='Image')
-    assert table.loc['mean', 'model'] >= float(os.environ.get('GELGENIE_TEST_MIN_DICE', 0.8))
+    assert table.loc['mean', 'model'] >= request.config.getoption('--min-dice')

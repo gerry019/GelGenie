@@ -1,11 +1,14 @@
 # GelGenie tests
 
+From `python-gelgenie/`:
+
 ```bash
-pip install -e ".[dev]"            # from python-gelgenie/; add ,onnx to include the ONNX export tests
-pytest                             # whole suite (about 30 s on a laptop)
-pytest -m "not slow"               # skip training runs
-pytest tests/test_data.py -k pad   # one file / matching tests
+pip install -e ".[dev]"
+pytest # run all tests, including slow training runs
+pytest -m "not slow"  # skip training runs, much faster
 ```
+
+That's all you normally need (about 30 s). The ONNX tests skip unless the `onnx` extra is installed.
 
 | File | Covers |
 |---|---|
@@ -30,16 +33,15 @@ pytest tests/test_data.py -k pad   # one file / matching tests
 
 ## Real model tests
 
-`test_real_model.py` loads a trained model and segments labelled test gels. It only reads both.
+`test_real_model.py` loads a trained model and segments labelled test gels. It only reads both, and is skipped
+unless you point it at them:
 
 ```bash
-GELGENIE_TEST_MODEL_DIR=/path/to/experiment_folder \
-GELGENIE_TEST_DATA_DIR=/path/to/zenodo_oct_2026/matthew_gels \
-pytest tests/test_real_model.py
+pytest tests/test_real_model.py --model-dir /path/to/experiment_folder --data-dir /path/to/matthew_gels
 ```
 
-`GELGENIE_TEST_DATA_DIR` must contain `test_images/` and `test_masks/`. The band Dice threshold defaults to 0.8
-(`GELGENIE_TEST_MIN_DICE`). The 3-class C2026 model scores 0.859 on the 8 `matthew_gels` test gels.
+The data folder must contain `test_images/` and `test_masks/`. The band Dice must reach 0.8 (change with
+`--min-dice`). The 3-class C2026 model scores 0.859 on the 8 `matthew_gels` test gels.
 
 ## To do: GitHub runners
 
@@ -50,8 +52,7 @@ pytest tests/test_real_model.py
         `mattaq/GelGenie-Universal-FineTune-May-2024`) and cache them between runs (`actions/cache`).
   - [ ] Provide a few small labelled gels: either commit them under `tests/` or fetch specific files from the
         Zenodo dataset ([10.5281/zenodo.13218469](https://doi.org/10.5281/zenodo.13218469)).
-  - [ ] Point `GELGENIE_TEST_MODEL_DIR` / `GELGENIE_TEST_DATA_DIR` at them and set a Dice floor per model
-        (`GELGENIE_TEST_MIN_DICE`).
+  - [ ] Pass them with `--model-dir` / `--data-dir` and set a Dice floor per model (`--min-dice`).
   - [ ] 3-class model: not public yet. Either host it in a private Hugging Face repo with an access token stored
         as a GitHub secret, or add it once it is released.
 - [ ] **MPS:** keep the `mps` tests local for now. As far as we know, GitHub's Apple Silicon runners don't expose

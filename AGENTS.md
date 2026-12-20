@@ -82,7 +82,7 @@ CLI entry points:
 **Tests:** `pip install -e ".[dev]"` then `pytest` from `python-gelgenie/` (~30 s, synthetic gels only). Rules
 are in `tests/README.md`: tests write only to `tmp_path`, never import modules wholesale, and known bugs are
 **left failing** (no xfail/skip): the red tests are the current bug list. CI: `.github/workflows/python-tests.yml`
-(CPU, skips `needs_data`). Real-model checks: set `GELGENIE_TEST_MODEL_DIR` / `GELGENIE_TEST_DATA_DIR`.
+(CPU, skips `needs_data`). Real-model checks: `pytest tests/test_real_model.py --model-dir ... --data-dir ...`.
 
 **Training is TOML-config-driven.** Configs live under `segmentation/training/config_files/`.
 Parameters are merged in priority order: **CLI flags > `--parameter_config` > `--user_default_config`

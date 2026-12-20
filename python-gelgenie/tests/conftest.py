@@ -135,3 +135,10 @@ def _isolate(tmp_path, monkeypatch):
     yield
     import matplotlib.pyplot as plt
     plt.close('all')
+
+
+def pytest_addoption(parser):
+    group = parser.getgroup('gelgenie', 'Real-model checks (tests/test_real_model.py)')
+    group.addoption('--model-dir', help='trained experiment folder (config.toml, checkpoints/, training_logs/)')
+    group.addoption('--data-dir', help='folder with test_images/ and test_masks/, e.g. .../matthew_gels')
+    group.addoption('--min-dice', type=float, default=0.8, help='minimum mean band Dice (default 0.8)')
