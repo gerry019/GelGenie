@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
 import numpy as np
 import argparse
 import glob # For file matching patterns

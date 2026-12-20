@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
 from extension_catalog_model.model import *
 
 version_range = VersionRange(min="v0.6.0")

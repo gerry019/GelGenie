@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
 from gelgenie.segmentation.networks.DAUNet.models_DAUNet import DAUNet
 
 class daunet(DAUNet):

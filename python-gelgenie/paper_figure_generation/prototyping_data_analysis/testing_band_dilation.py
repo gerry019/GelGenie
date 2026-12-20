@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
 import os.path
 
 import matplotlib.pyplot as plt

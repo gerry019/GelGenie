@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
 """Insert a new release into the root catalog.json for the QuPath Extension Manager.
 
 The catalog follows the QuPath extension-catalog-model schema

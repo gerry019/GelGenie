@@ -161,7 +161,15 @@ parameter through both components (models default to 2 for backward compatibilit
 
 ## Conventions
 
-- **Python:** Apache-2.0 license header at the top of source files; TOML configs for training.
+- **Licence headers:** every new Python/Java source file starts with these two lines (in a `/* */` block for Java),
+  whoever writes it. Names and rights holders go in `AUTHORS`, not in file headers:
+  ```python
+  # SPDX-FileCopyrightText: The GelGenie Authors
+  # SPDX-License-Identifier: Apache-2.0
+  ```
+  Never remove existing `University of Edinburgh` lines. If code is moved or adapted from a file that has one, carry the
+  line over. Third-party code keeps its own notice and is listed in `AUTHORS`; do not add GPL code to the package.
+- **Python:** TOML configs for training.
 - **Java:** package root `qupath.ext.gelgenie`; UI strings in `resources/.../ui/strings.properties`
   (i18n); FXML for layout; extension registered via
   `META-INF/services/qupath.lib.gui.extensions.QuPathExtension`.
@@ -171,6 +179,8 @@ parameter through both components (models default to 2 for backward compatibilit
   `GEL_BAND.matches(obj)` to test them, and `GelGenieClasses.classNames(n)` for translator class
   lists — **do not re-introduce raw `"Gel Band"`/`"Well"` literals or colour ints** (they were
   previously scattered across 7 files). Covered by `GelGenieClassesTest`.
+- **AI assistance:** do not add AI co-author trailers or "Generated with" lines to commits or PRs. The human author is
+  responsible for the code; AI assistance is disclosed once, in `README.md` (Development & Support).
 - **Git / authorship:** this is a multi-author project (Matthew + Gertrude + others). When
   integrating cross-author branches upstream, **use a regular merge, not squash**, so per-commit
   authorship is preserved. See `ROADMAP.md`.

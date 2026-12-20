@@ -1,3 +1,11 @@
+# Third-party code: DAUNet, from https://github.com/Shujaat123/DAUNet (models_DAUNet.py).
+# Copyright belongs to the DAUNet authors. This file is not covered by GelGenie's own copyright notices.
+# SPDX-License-Identifier: MIT
+# (MIT as declared in the upstream README; the repository had no licence file when checked in December 2026.)
+#
+# Modified for GelGenie by Gertrude Zahra Bianco (2026): DeformableConv2d runs deform_conv2d in float32 and casts the
+# result back to the input dtype.
+
 import os
 import numpy as np
 import torch

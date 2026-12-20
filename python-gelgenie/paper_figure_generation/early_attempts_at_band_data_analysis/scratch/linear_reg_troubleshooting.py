@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2023-2024 University of Edinburgh
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
 from pathlib import Path
 import os
 from os.path import join

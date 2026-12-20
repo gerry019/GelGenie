@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
 # DISCLAIMER:  In pytorch this model appeared to work well but in deepimagej it warped all input images.  Not sure why this would happen.
 import os
 import torch
