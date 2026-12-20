@@ -1,25 +1,13 @@
-"""
- * Copyright 2024 University of Edinburgh
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
-"""
-
+# SPDX-FileCopyrightText: 2021-2023 University of Edinburgh
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
 
 from gelgenie.segmentation.networks.UNets.unet_parts import DoubleConv, Down, Up, OutConv
 from segmentation_models_pytorch import UnetPlusPlus, Unet
 import torch.nn as nn
 
 
+# NOTE: milesial_UNet below is third-party code under GPL-3.0, NOT covered by GelGenie's Apache-2.0 licence. Scheduled for removal.
 class milesial_UNet(nn.Module):
     # Implementation here taken from https://github.com/milesial/Pytorch-UNet/tree/e36c782fbfc976b7326182a47dd7213bd3360a7e
     def __init__(self, n_classes, in_channels=1, bilinear=False):

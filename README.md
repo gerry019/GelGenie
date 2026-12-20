@@ -105,6 +105,7 @@ The three-class models developed as part of the thesis version are also availabl
 All data can be downloaded in the original format used for training, validation and testing from our Zenodo upload with DOI [10.5281/zenodo.14641949](https://doi.org/10.5281/zenodo.14641949).
 
 ## Development & Support
+<!-- TODO: update this section to reflect changes since 2024 (contributors, roles, affiliations, funding and support). Keep it in step with AUTHORS. -->
 The original GelGenie researcher and developer is [Matthew Aquilina](https://www.linkedin.com/in/matthewaq/), who built up the concept of gel electrophoresis segmentation and oversaw the project together with [Katherine Dunn](https://www.katherinedunnresearch.eng.ed.ac.uk) at the University of Edinburgh.  
 
 Gertrude Zahra Bianco (University of Malta, co-supervised by JP Ebejer) developed the new three-class models and prepared the new well-label datasets, as well as implemented new post-segmentation analysis pipelines.
@@ -126,7 +127,11 @@ For more details of everyone's coding contributions, please check the graphs [he
 
 Contributions from the open-source community are welcome!  In particular, we are looking for help with introducing unit tests to both the Python and Java GelGenie packages!
 
+## License
+GelGenie's source is [Apache-2.0](./LICENSE). QuPath is GPLv3, so distributing the two together is subject to the GPL. Contributors and third-party code are listed in [AUTHORS](./AUTHORS).
+
 ## Literature Citation
+<!-- TODO: add the citation and BibTeX entry for Gertrude's preprint once it is out. -->
 
 Our main manuscript has been published in Nature Communications, with DOI: [https://doi.org/10.1038/s41467-025-59189-0](https://doi.org/10.1038/s41467-025-59189-0)
 

@@ -1,3 +1,4 @@
+# NOTE: third-party code under GPL-3.0, NOT covered by GelGenie's Apache-2.0 licence. Scheduled for removal.
 # code here based on https://github.com/milesial/Pytorch-UNet/tree/e36c782fbfc976b7326182a47dd7213bd3360a7e
 import torch
 from torch import Tensor

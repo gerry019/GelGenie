@@ -1,0 +1,87 @@
+GelGenie authors and contributors
+=================================
+
+GelGenie is licensed under the Apache License 2.0 (see LICENSE). Copyright in
+each contribution stays with its author, or with their institution where the
+rights were assigned. The notices at the top of each source file give details.
+
+
+Code authors
+------------
+
+Matthew Aquilina
+    Original researcher and lead developer. Work up to the end of December 2023
+    was carried out at the University of Edinburgh, which holds the copyright
+    in it. Copyright in later work is held by Matthew Aquilina.
+
+Gertrude Zahra Bianco
+    Three-class (background, band and well) models, well-label datasets and
+    post-segmentation analysis pipelines. This work was accomplished through
+    the University of Malta as part of an MSc in Bioinformatics, co-supervised
+    by JP Ebejer. Copyright is held by Gertrude Zahra Bianco.
+
+Kiros Kwan
+    Gel labelling, deep learning framework development and model training.
+    Employed by the University of Edinburgh, which holds the copyright.
+
+Filip Bušić
+    Image analysis, classical segmentation algorithms and prototype GUI
+    development. Employed by the University of Edinburgh, which holds the
+    copyright.
+
+Alan O'Callaghan
+    QuPath extension development and Java development guidance.
+    Employed by the University of Edinburgh, which holds the copyright.
+
+Nathan Wu
+    Gel labelling, lab data generation, data analysis and statistical pipeline
+    development. PhD student at the University of Edinburgh, which holds the
+    copyright by assignment.
+
+Laura Nicolás-Sáenz
+    Clustering algorithm development.
+    Employed by the University of Edinburgh, which holds the copyright.
+
+
+Other contributors
+------------------
+
+Katherine Dunn
+    Project oversight. Lecturer at the University of Edinburgh.
+
+Peter Bankhead
+    Guidance on QuPath extension development, deep learning algorithms and Java.
+    Lecturer at the University of Edinburgh.
+
+James Dodd
+    Gel labelling, lab data generation, prototype testing and feedback.
+    PhD student at the University of Edinburgh, which holds the
+    copyright by assignment.
+
+Further acknowledgements and funding details are in README.md.
+
+
+Third-party code
+----------------
+
+These parts are not original to GelGenie and remain under their own terms:
+
+qupath-extension-wsinfer (Apache-2.0)
+    https://github.com/qupath/qupath-extension-wsinfer
+    Copied and modified in MpsSupport.java, PytorchManager.java,
+    GelGenieModel.java and ModelInterfacing.java.
+
+nnU-Net (Apache-2.0)
+    https://github.com/MIC-DKFZ/nnUNet
+    Adapted in nnunet_packaging.py, nnunet_pre_packaging.py and
+    nnunet_inference_replication.py.
+
+DAUNet (MIT, as declared in its README)
+    https://github.com/Shujaat123/DAUNet
+    Copied with small changes in networks/DAUNet/models_DAUNet.py.
+
+Pytorch-UNet (GPL-3.0; scheduled for removal)
+    https://github.com/milesial/Pytorch-UNet
+    Copied or adapted in networks/UNets/unet_parts.py,
+    networks/UNets/model_gateway.py (milesial_UNet) and
+    helper_functions/dice_score.py.

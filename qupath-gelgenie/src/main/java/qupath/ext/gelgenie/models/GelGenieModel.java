@@ -15,6 +15,9 @@
  *
  * Copied with attribution from qupath-extension-wsinfer.
  * Further edits were made to this file for the GelGenie qupath extension, also licensed under Apache 2.0.
+ *
+ * SPDX-FileCopyrightText: The GelGenie Authors
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 package qupath.ext.gelgenie.models;
