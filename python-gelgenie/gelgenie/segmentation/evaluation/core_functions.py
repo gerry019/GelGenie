@@ -350,7 +350,8 @@ def read_nnunet_inference_from_file(nfile):
 def segment_and_quantitate(models, model_names, input_folder, mask_folder, output_folder,
                            minmax_norm=False, percentile_norm=False, multi_augment=False, images_per_row=3,
                            run_classical_techniques=False, nnunet_models_and_folders=None,
-                           band_colour=(163, 106, 13), well_colour=(0, 255, 0), num_classes: int = 3,  invert_images=False):
+                           band_colour=(163, 106, 13), well_colour=(0, 255, 0), num_classes: int = 3,  invert_images=False,
+                           image_names=None):
     """
 
     Segments images in input_folder using the selected models and computes their Dice score versus the ground truth labels.
@@ -366,10 +367,12 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
     :param run_classical_techniques: Set to true to also run watershed and multiotsu segmentation apart from selected models
     :param nnunet_models_and_folders: List of tuples containing (model name, folder location) for pre-computed nnunet results on the same dataset
     :param map_pixel_colour: Colour to use for positive pixels in the output segmentation map (tuple, RGB)
+    :param image_names: List of image paths to process (default None processes every image in input_folder)
     :return: N/A (all outputs saved to file)
     """
     dataset = ImageMaskDataset(input_folder, mask_folder, 1, padding=False, individual_padding=True,
-                               minmax_norm=minmax_norm, percentile_norm=percentile_norm, num_classes=num_classes, invert_images=invert_images)
+                               minmax_norm=minmax_norm, percentile_norm=percentile_norm, num_classes=num_classes, invert_images=invert_images,
+                               image_names=image_names)
     dataloader = DataLoader(dataset, shuffle=False, batch_size=1, num_workers=0, pin_memory=True)
 
     if run_classical_techniques:
@@ -618,7 +621,7 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
 
 def segment_and_plot(models, model_names, input_folder, output_folder, minmax_norm=False, percentile_norm=False,
                      multi_augment=False, images_per_row=2, run_classical_techniques=False, nnunet_models_and_folders=None,
-                     band_colour=(163, 106, 13), well_colour=(0, 255, 0), invert_images=False):
+                     band_colour=(163, 106, 13), well_colour=(0, 255, 0), invert_images=False, image_names=None):
     """
     Segments images in input_folder using models and saves the output image and a quick comparison to the output folder.
     :param models: Pre-loaded pytorch segmentation models
@@ -632,11 +635,12 @@ def segment_and_plot(models, model_names, input_folder, output_folder, minmax_no
     :param run_classical_techniques: Set to true to also run watershed and multiotsu segmentation apart from selected models
     :param nnunet_models_and_folders: List of tuples containing (model name, folder location) for pre-computed nnunet results on the same dataset
     :param map_pixel_colour: Colour to use for positive pixels in the output segmentation map (tuple, RGB)
+    :param image_names: List of image paths to process (default None processes every image in input_folder)
     :return: N/A (all outputs saved to file)
     """
 
     dataset = ImageDataset(input_folder, 1, padding=False, individual_padding=True, minmax_norm=minmax_norm,
-                           percentile_norm=percentile_norm, invert_images=invert_images)
+                           percentile_norm=percentile_norm, invert_images=invert_images, image_names=image_names)
     dataloader = DataLoader(dataset, shuffle=False, batch_size=1, num_workers=0, pin_memory=True)
 
     if run_classical_techniques:

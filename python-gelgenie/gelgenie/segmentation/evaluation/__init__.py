@@ -56,7 +56,7 @@ def model_eval_load(exp_folder, eval_epoch):
 @click.option('--model_folder', '-p', default=None,
               help='Path to folder containing model config.')
 @click.option('--input_folder', '-i', default=None,
-              help='Path to folder containing input images.')
+              help='Path to a folder of input images, or to a single image.')
 @click.option('--output_folder', '-o', default=None,
               help='Path to folder containing output images.')
 @click.option('--multi_augment', is_flag=True,
@@ -80,9 +80,16 @@ def model_eval_load(exp_folder, eval_epoch):
 def segmentation_pipeline(model_and_epoch, model_folder, input_folder, output_folder, multi_augment,
                           run_quant_analysis, mask_folder, classical_analysis, band_colour, well_colour, add_map_from_file):
 
-    from os.path import join
+    from os.path import join, isfile, isdir, dirname
     from gelgenie.segmentation.evaluation.core_functions import segment_and_plot, segment_and_quantitate
     from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
+
+    image_names = None  # None selects every image in the input folder
+    if input_folder and isfile(input_folder):
+        image_names = [input_folder]
+        input_folder = dirname(input_folder)
+    elif not input_folder or not isdir(input_folder):
+        raise click.BadParameter(f'{input_folder} is not an image or a folder.', param_hint='--input_folder')
 
     experiment_names, eval_epochs = zip(*model_and_epoch)
 
@@ -105,11 +112,12 @@ def segmentation_pipeline(model_and_epoch, model_folder, input_folder, output_fo
         num_classes = toml.load(join(model_folder, experiment_names[0], 'config.toml'))['model']['classes']
         segment_and_quantitate(models, list(experiment_names), input_folder, mask_folder, output_folder,
                                multi_augment=multi_augment, run_classical_techniques=classical_analysis,
-                               band_colour=band_colour, well_colour=well_colour, nnunet_models_and_folders=add_map_from_file, num_classes=num_classes)
+                               band_colour=band_colour, well_colour=well_colour, nnunet_models_and_folders=add_map_from_file, num_classes=num_classes,
+                               image_names=image_names)
     else:
         segment_and_plot(models, list(experiment_names), input_folder, output_folder, multi_augment=multi_augment,
                          run_classical_techniques=classical_analysis, band_colour=band_colour, well_colour=well_colour,
-                         nnunet_models_and_folders=add_map_from_file)
+                         nnunet_models_and_folders=add_map_from_file, image_names=image_names)
 
 
 if __name__ == '__main__':

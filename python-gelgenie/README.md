@@ -5,18 +5,20 @@ This is the CLI and Python version of GelGenie, which allows for model training,
 
 ## Installation
 
-**Thesis development version:** clone the [project fork](https://github.com/gerry019/GelGenie) instead of the original repository (`git clone https://github.com/gerry019/GelGenie.git`). This version was tested with Python 3.11 and 3.12.
+**Thesis development version:** clone the [project fork](https://github.com/gerry019/GelGenie) instead of the original repository (`git clone https://github.com/gerry019/GelGenie.git`). This version was tested with Python 3.12.
 
 To install the GelGenie python package and its dependencies in development mode:
 
-- Create a new python environment (Conda or otherwise, python 3.7+),
+- Create a new python environment (Conda or otherwise, python 3.12+),
 - Install PyTorch using the correct command for your OS and hardware (GPU or otherwise) from here: https://pytorch.org/get-started/locally/
-- Install dependencies from `./python-gelgenie/requirements.txt` (pip or conda should both work)
-- clone this repository to your local machine (`git clone https://github.com/mattaq31/GelGenie.git`)
+- Clone this repository to your local machine (`git clone https://github.com/mattaq31/GelGenie.git`)
 - Finally, run the following command from the `./python-gelgenie` directory:
 
 `pip install -e .`
 
+- This also installs all core dependencies, which are declared in `pyproject.toml`.  Optional extras are available for experiment tracking (`wandb`), ONNX export (`onnx`) and nnU-Net training plots (`plotting`), e.g. `pip install -e ".[wandb,onnx]"`, or `pip install -e ".[all]"` for everything.
+- `requirements.txt` lists the exact package versions we test with, in case you need to reproduce that environment.
+- Install the dependencies with pip rather than conda, since mixing the two can load duplicate copies of libraries such as OpenMP.
 - The above process will allow you to import the gelgenie functions anywhere, as well as access the CLI commands.  Any changes you make to the code will be immediately reflected in the package.
 
 ## Code Organization
@@ -158,7 +160,7 @@ These commands can be run from anywhere using a command line terminal.  They dir
 - `quick_seg`: Quick segmentation of a single image or a folder of images using pre-trained model(s).  Full options and parameters available by running `quick_seg --help`.
     - **Thesis development version:** the `--map_colour` option has been replaced by `--band_colour` and `--well_colour`, so bands and wells can be coloured separately.
 - `export_model`: Main function for converting a PyTorch model checkpoint into either an onnx or torchscript format model for use by the GelGenie QuPath extension.  Full options and parameters available by running `export_model --help`.
-    - **Thesis development version:** ONNX export requires additional packages, which can be installed using `pip install onnx onnxsim onnxscript`.
+    - **Thesis development version:** ONNX export requires additional packages, which can be installed using `pip install -e ".[onnx]"`.
 - `pull_model`: Helper function to extract model logs and checkpoints from the EDDIE server (assuming you have already setup ssh keypairing with your account).  Could potentially be translated for other servers too.  Full options and parameters available by running `pull_model --help`.
 - `gen_eddie_qsub`: Helper function to generate a batch file for the EDDIE server (could also be translated for other servers).  Full options and parameters available by running `gen_eddie_qsub --help`.
 

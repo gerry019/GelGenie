@@ -63,7 +63,10 @@ are reproducibility/scratch material, not part of the installed package.
 pip install -e python-gelgenie
 ```
 
-CLI entry points (defined in `setup.py`):
+Packaging lives in `pyproject.toml` (dependencies, extras `wandb`/`onnx`/`plotting`/`all`, entry points);
+`requirements.txt` holds the exact tested pins. Keep the two in step. Requires Python 3.12+.
+
+CLI entry points:
 
 | Command          | Purpose                                    |
 |------------------|--------------------------------------------|
@@ -108,7 +111,7 @@ cd qupath-gelgenie
 
 - Targets **QuPath 0.7.0** (`settings.gradle.kts`), via plugin
   `io.github.qupath.qupath-extension-settings` v0.2.1 and `com.gradleup.shadow` 8.3.5.
-- Extension coordinates: `group = io.github.mattaq31`, `version = 1.1.0`.
+- Extension coordinates: `group = io.github.mattaq31`, `version = 2.0.0` (unreleased; release builds take it from the git tag).
 - **JDK:** the toolchain defaults to JDK 25, which the local Gradle (8.14.2) can't parse — the build
   dies with `IllegalArgumentException: 25.0.3` before compiling. Run under JDK 21/22, e.g.
   `JAVA_HOME=<jdk22> ./gradlew build`. (`gradlew` may lack the executable bit; invoke as `sh ./gradlew`.)
@@ -175,16 +178,12 @@ parameter through both components (models default to 2 for backward compatibilit
 ## Known issues (confirmed; don't rediscover)
 
 **Python**
-- No `pyproject.toml`; `setup.py` has **no `install_requires`** and version `1.0.0` (mismatches the
-  extension's `1.1.0`).
-- `requirements.txt`: `opencv>=4.5.1` is not a valid PyPI name (should be `opencv-python`); missing
-  `torch`, `torchvision`, `tifffile`, `scikit-learn`.
 - `segmentation/training/core_training.py`: left-in `DEBUG:` `rprint(...)` + `sys.stdout.flush()`
   lines (e.g. 436, 452, 468, 543, 553); W&B hardcoded to `entity='gertrude-university-of-malta'`,
   `project='Wells'` (lines 144/148).
 - `segmentation/evaluation/gel_analysis.py:257`: blocking `input()` for ladder sizes — hangs batch
   runs. Lane clustering is **one-well-per-lane**, not DBSCAN.
-- `segmentation/checkpoint_handling/*.py`: hardcoded Colab `sys.path`/paths; no `__init__.py`.
+- `segmentation/checkpoint_handling/*.py`: hardcoded Colab `sys.path`/paths.
 - `segmentation/evaluation/core_functions.py` `segment_and_plot`: hardcodes band/well colours,
   ignoring the passed arguments.
 - `gelgenie_catalog_creation.py:24`: writes to a hardcoded `/Users/matt/Desktop/catalog.json`.

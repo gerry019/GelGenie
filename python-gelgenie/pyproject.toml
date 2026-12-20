@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gelgenie"
+version = "2.0.0"
+description = "Set of tools for training and using deep learning models to carry out gel electrophoresis band segmentation using PyTorch."
+readme = "README.md"
+requires-python = ">=3.12"  # floor set by numpy, scipy and scikit-learn
+authors = [
+    { name = "Matthew Aquilina" },
+    { name = "Gertrude Zahra Bianco" },
+    { name = "Kiros Kwan" },
+    { name = "Filip Bušić" },
+]
+# Minimums follow the versions the package is tested with (exact pins are in requirements.txt).
+dependencies = [
+    "torch>=2.15",
+    "torchvision>=0.29",
+    "segmentation-models-pytorch>=0.6",
+    "monai>=1.6",
+    "torchinfo>=1.8",
+    "albumentations>=2.0.8",
+    # The headless build is the one albumentations depends on. Do not add opencv-python as well: both
+    # install the same cv2 folder and overwrite each other.
+    "opencv-python-headless>=5.1",
+    "numpy>=2.5",
+    "scipy>=1.18",
+    "pandas>=3.1",
+    "scikit-image>=0.26",
+    "scikit-learn>=1.10",
+    "matplotlib>=3.11",
+    "pillow>=13.0",
+    "imageio>=2.38",
+    "tifffile>=2026.12.12",
+    "imagecodecs>=2026.11.11",  # not imported directly: lets tifffile read compressed TIFFs
+    "click>=8.5",
+    "rich>=15.0",
+    "rich-click>=1.9",
+    "toml>=0.10.2",
+    "tqdm>=4.70",
+]
+
+[project.optional-dependencies]
+# Experiment tracking (training runs without it)
+wandb = ["wandb>=0.31"]
+# export_model in onnx format
+onnx = [
+    "onnx>=1.23",
+    "onnxruntime>=1.32",
+    "onnxsim>=0.8",
+    "onnxscript>=0.7",
+]
+# Training-curve figures in segmentation/nnunet_scripting_analysis
+plotting = ["seaborn>=0.13"]
+all = ["gelgenie[wandb,onnx,plotting]"]
+
+[project.urls]
+Homepage = "https://github.com/mattaq31/GelGenie"
+Repository = "https://github.com/mattaq31/GelGenie"
+
+[project.scripts]
+gelseg_train = "gelgenie.segmentation.routine_training:segmentation_network_trainer"
+gen_eddie_qsub = "gelgenie.segmentation.routine_training:generate_eddie_batch_file"
+pull_model = "gelgenie.segmentation.helper_functions.general_functions:pull_server_data"
+quick_seg = "gelgenie.segmentation.evaluation:segmentation_pipeline"
+export_model = "gelgenie.segmentation.helper_functions:export_model"
+
+[tool.setuptools.packages.find]
+include = ["gelgenie*"]  # leaves out paper_figure_generation, other_visualizations and prototype_frontend
+namespaces = false
+
+# Non-Python files read at runtime
+[tool.setuptools.package-data]
+"gelgenie.segmentation" = ["EDDIE_scripts/*.sh"]
+"gelgenie.segmentation.training" = [
+    "config_files/defaults/*.toml",
+    "config_files/final_paper_configs/*.toml",
+]

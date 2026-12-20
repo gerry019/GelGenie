@@ -105,7 +105,11 @@ The three-class models developed as part of the thesis version are also availabl
 All data can be downloaded in the original format used for training, validation and testing from our Zenodo upload with DOI [10.5281/zenodo.14641949](https://doi.org/10.5281/zenodo.14641949).
 
 ## Development & Support
-The principal GelGenie researcher and developer is [Matthew Aquilina](https://www.linkedin.com/in/matthewaq/), who built up the concept of gel electrophoresis segmentation and oversaw the project together with [Katherine Dunn](https://www.katherinedunnresearch.eng.ed.ac.uk) at the University of Edinburgh.  The other developers/scientists who contributed to the project are:
+The original GelGenie researcher and developer is [Matthew Aquilina](https://www.linkedin.com/in/matthewaq/), who built up the concept of gel electrophoresis segmentation and oversaw the project together with [Katherine Dunn](https://www.katherinedunnresearch.eng.ed.ac.uk) at the University of Edinburgh.  
+
+Gertrude Zahra Bianco (University of Malta, co-supervised by JP Ebejer) developed the new three-class models and prepared the new well-label datasets, as well as implemented new post-segmentation analysis pipelines.
+
+The other developers/scientists who contributed to the project are:
 
 - [Nathan Wu](https://nathanw23.github.io) - Gel labelling, lab data generation, data analysis and statistical pipeline development
 - [Kiros Kwan](https://www.linkedin.com/in/kiros-kwan/) - Gel labelling, deep learning framework development and model training
