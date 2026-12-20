@@ -125,6 +125,8 @@ The project was directly supported by both the [School of Engineering](https://w
 
 For more details of everyone's coding contributions, please check the graphs [here](https://github.com/mattaq31/GelGenie/graphs/contributors).
 
+Matthew Aquilina used [Claude Code](https://claude.com/claude-code) to assist with coding, and takes full responsibility for the resulting code.
+
 Contributions from the open-source community are welcome!  In particular, we are looking for help with introducing unit tests to both the Python and Java GelGenie packages!
 
 ## License

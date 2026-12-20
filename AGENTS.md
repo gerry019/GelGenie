@@ -179,6 +179,8 @@ parameter through both components (models default to 2 for backward compatibilit
   `GEL_BAND.matches(obj)` to test them, and `GelGenieClasses.classNames(n)` for translator class
   lists — **do not re-introduce raw `"Gel Band"`/`"Well"` literals or colour ints** (they were
   previously scattered across 7 files). Covered by `GelGenieClassesTest`.
+- **AI assistance:** do not add AI co-author trailers or "Generated with" lines to commits or PRs. The human author is
+  responsible for the code; AI assistance is disclosed once, in `README.md` (Development & Support).
 - **Git / authorship:** this is a multi-author project (Matthew + Gertrude + others). When
   integrating cross-author branches upstream, **use a regular merge, not squash**, so per-commit
   authorship is preserved. See `ROADMAP.md`.
