@@ -6,7 +6,6 @@
 
 package qupath.ext.gelgenie.models;
 
-import ai.djl.modality.cv.output.CategoryMask;
 import ij.ImagePlus;
 import ij.gui.Roi;
 import ij.process.ImageProcessor;
@@ -22,6 +21,7 @@ import org.opencv.core.CvType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.gelgenie.GelGenieClasses;
+import qupath.ext.gelgenie.GelMeasurements;
 import qupath.ext.gelgenie.djl_processing.*;
 import qupath.fx.dialogs.Dialogs;
 import qupath.imagej.processing.RoiLabeling;
@@ -43,7 +43,6 @@ import qupath.opencv.tools.OpenCVTools;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.util.*;
-import java.util.stream.Collectors;
 
 import ai.djl.*;
 import ai.djl.inference.*;
@@ -278,40 +277,27 @@ public class ModelRunner {
         // TODO: this should probably now be removed since DJL loading has been moved entirely to the DJL extension.  Should still check for PyTorch though.
         checkPyTorchLibrary();
 
-        Translator<Image, CategoryMask> translator;
-
-        // prepares pipeline for preprocessing and running models here
+        // prepares pipeline for preprocessing and running models here. The invert/non-invert cases
+        // differ only by an appended ImageInvert transform, so it is added conditionally.
+        Translator<Image, GelSegmentationResult> translator;
         if (nnunetConfig) { // nnunet do not require any padding (this is done internally in the torchscript model)
+            NnUNetSegmentationTranslator.Builder builder = NnUNetSegmentationTranslator.builder()
+                    .addTransform(createToTensorTransform(device))
+                    .addTransform(new ChannelSquisher());
             if (invertImage) {
-                translator = NnUNetSegmentationTranslator.builder()
-                        .addTransform(createToTensorTransform(device))
-                        .addTransform(new ChannelSquisher())
-                        .addTransform(new ImageInvert())
-                        .build(imageWidth, imageHeight);
-            } else {
-                translator = NnUNetSegmentationTranslator.builder()
-                        .addTransform(createToTensorTransform(device))
-                        .addTransform(new ChannelSquisher())
-                        .build(imageWidth, imageHeight);
+                builder.addTransform(new ImageInvert());
             }
+            translator = builder.build(imageWidth, imageHeight);
         } else {
-
             int[] fullPadding = getPadding(imageHeight, imageWidth, 32);
-
-            if (invertImage) {  // inverts image (only if requested)
-                translator = GelSegmentationTranslator.builder()
-                        .addTransform(createToTensorTransform(device))
-                        .addTransform(new DivisibleSizePad(fullPadding[0], fullPadding[1], fullPadding[2], fullPadding[3]))
-                        .addTransform(new ChannelSquisher())
-                        .addTransform(new ImageInvert())
-                        .build(request.getWidth(), request.getHeight(), fullPadding[2], fullPadding[3], fullPadding[0], fullPadding[1], model.getNumClasses());
-            } else {
-                translator = GelSegmentationTranslator.builder()
-                        .addTransform(createToTensorTransform(device))
-                        .addTransform(new DivisibleSizePad(fullPadding[0], fullPadding[1], fullPadding[2], fullPadding[3]))
-                        .addTransform(new ChannelSquisher())
-                        .build(request.getWidth(), request.getHeight(), fullPadding[2], fullPadding[3], fullPadding[0], fullPadding[1], model.getNumClasses());
+            GelSegmentationTranslator.Builder builder = GelSegmentationTranslator.builder()
+                    .addTransform(createToTensorTransform(device))
+                    .addTransform(new DivisibleSizePad(fullPadding[0], fullPadding[1], fullPadding[2], fullPadding[3]))
+                    .addTransform(new ChannelSquisher());
+            if (invertImage) {
+                builder.addTransform(new ImageInvert());
             }
+            translator = builder.build(request.getWidth(), request.getHeight(), fullPadding[2], fullPadding[3], fullPadding[0], fullPadding[1], model.getNumClasses());
         }
 
         ImageFactory factory = ImageFactory.getInstance();
@@ -338,8 +324,8 @@ public class ModelRunner {
             image = factory.fromImage(matToBufferedImage(convertedImage));
         }
 
-        Criteria<Image, CategoryMask> criteria = Criteria.builder()
-                .setTypes(Image.class, CategoryMask.class)
+        Criteria<Image, GelSegmentationResult> criteria = Criteria.builder()
+                .setTypes(Image.class, GelSegmentationResult.class)
                 .optModelPath(model.getTSFile().toPath())
                 .optDevice(device)
                 .optOption("mapLocation", "true") // this model requires mapLocation for GPU
@@ -347,11 +333,13 @@ public class ModelRunner {
                 .optTranslator(translator)
                 .optProgress(new ProgressBar()).build();
 
-        int[][] maskOrig; // predicts masks from image, making sure to autoclose the model and predictor when complete
-        try (ZooModel<Image, CategoryMask> modelConstruct = criteria.loadModel()) {
-            try (Predictor<Image, CategoryMask> predictor = modelConstruct.newPredictor()) {
-                CategoryMask mask = predictor.predict(image);
-                maskOrig = mask.getMask(); // extracts out integer array for downstream processing
+        int[][] maskOrig;           // per-pixel class index for downstream processing
+        float[][] confidence;       // per-pixel max-softmax probability (null for nnU-Net)
+        try (ZooModel<Image, GelSegmentationResult> modelConstruct = criteria.loadModel()) {
+            try (Predictor<Image, GelSegmentationResult> predictor = modelConstruct.newPredictor()) {
+                GelSegmentationResult result = predictor.predict(image);
+                maskOrig = result.mask();
+                confidence = result.confidence();
             }
         }
 
@@ -371,8 +359,8 @@ public class ModelRunner {
                     }
                 }
                 // store band and well ROIs separately so they can be tagged with different colours before merging
-                Collection<PathObject> bandROIs = findSplitROIs(bandMat, request); //find band ROI
-                Collection<PathObject> wellROIs = findSplitROIs(wellMat, request); // find well ROI
+                Collection<PathObject> bandROIs = findSplitROIs(bandMat, request, confidence); //find band ROI
+                Collection<PathObject> wellROIs = findSplitROIs(wellMat, request, confidence); // find well ROI
 
                 // assign different colours and names to bands and wells
                 for (PathObject band : bandROIs) {
@@ -397,7 +385,7 @@ public class ModelRunner {
                     }
                 }
 
-                return findSplitROIs(imMat, request); // final splitter operation
+                return findSplitROIs(imMat, request, confidence); // final splitter operation
             }
         }
     }
@@ -466,6 +454,17 @@ public class ModelRunner {
      * @return List of ROIs that have been split out
      */
     public static Collection<PathObject> findSplitROIs(Mat maskMat, RegionRequest request){
+        return findSplitROIs(maskMat, request, null);
+    }
+
+    /**
+     * As {@link #findSplitROIs(Mat, RegionRequest)}, additionally tagging each ROI with its mean model
+     * confidence (measurement {@link GelMeasurements#CONFIDENCE}) sampled from {@code confidenceMap}.
+     *
+     * @param confidenceMap per-pixel max-softmax probability aligned to the request, or {@code null}
+     *                      when the model provides no confidence (no measurement is then written)
+     */
+    public static Collection<PathObject> findSplitROIs(Mat maskMat, RegionRequest request, float[][] confidenceMap){
 
         // Convert to an ImageJ-friendly form
         ImagePlus imp = OpenCVTools.matToImagePlus("Result", maskMat);
@@ -473,16 +472,52 @@ public class ModelRunner {
         // combines adjacent pixels into individual labels
         ImageProcessor ipLabels = RoiLabeling.labelImage(imp.getProcessor(), 0.5F, conn8);
 
-        // converts labels into qupath annotations
-        Roi[] roisIJ = RoiLabeling.labelsToConnectedROIs(ipLabels, (int) Math.ceil(ipLabels.getStatistics().max));
+        // converts labels into qupath annotations; label i corresponds to roisIJ[i-1]
+        int nLabels = (int) Math.ceil(ipLabels.getStatistics().max);
+        Roi[] roisIJ = RoiLabeling.labelsToConnectedROIs(ipLabels, nLabels);
 
-        Collection<PathObject> convertedROIs = Arrays.stream(roisIJ).map(roiIJ -> {
+        // mean confidence per connected label (same single-pass idea as Python regionprops intensity mean)
+        double[] meanConfidence = confidenceMap == null ? null : meanConfidencePerLabel(ipLabels, confidenceMap, nLabels);
+
+        Collection<PathObject> convertedROIs = new ArrayList<>();
+        for (int i = 0; i < roisIJ.length; i++) {
+            if (roisIJ[i] == null) {
+                continue;
+            }
             // adjusted origin for ROI conversion so it re-fits the original image (otherwise would be set to 0)
-            ROI roi = IJTools.convertToROI(roiIJ, -request.getMinX(), -request.getMinY(), downsample, request.getImagePlane());
-            return PathObjects.createAnnotationObject(roi);
-        }).collect(Collectors.toList());
-
+            ROI roi = IJTools.convertToROI(roisIJ[i], -request.getMinX(), -request.getMinY(), downsample, request.getImagePlane());
+            PathObject annotation = PathObjects.createAnnotationObject(roi);
+            if (meanConfidence != null) {
+                annotation.getMeasurementList().put(GelMeasurements.CONFIDENCE, meanConfidence[i]);
+            }
+            convertedROIs.add(annotation);
+        }
         return convertedROIs;
+    }
+
+    /**
+     * Mean confidence for each connected label, indexed so entry {@code i} matches the ROI for label
+     * {@code i + 1}. Averages {@code confidenceMap} over the pixels carrying each label.
+     */
+    private static double[] meanConfidencePerLabel(ImageProcessor ipLabels, float[][] confidenceMap, int nLabels) {
+        double[] sum = new double[nLabels + 1];
+        long[] count = new long[nLabels + 1];
+        int width = ipLabels.getWidth();
+        int height = ipLabels.getHeight();
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int label = Math.round(ipLabels.getf(x, y));
+                if (label >= 1 && label <= nLabels) {
+                    sum[label] += confidenceMap[y][x];
+                    count[label]++;
+                }
+            }
+        }
+        double[] mean = new double[nLabels];
+        for (int label = 1; label <= nLabels; label++) {
+            mean[label - 1] = count[label] > 0 ? sum[label] / count[label] : Double.NaN;
+        }
+        return mean;
     }
 
     /**

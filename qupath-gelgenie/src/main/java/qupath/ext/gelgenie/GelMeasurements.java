@@ -26,4 +26,7 @@ public final class GelMeasurements {
 
     /** Measurement key for a well's position within its lane. */
     public static final String WELL_ID = "WellID";
+
+    /** Measurement key for a band/well's mean model confidence (max-softmax probability, 0-1). */
+    public static final String CONFIDENCE = "Confidence";
 }

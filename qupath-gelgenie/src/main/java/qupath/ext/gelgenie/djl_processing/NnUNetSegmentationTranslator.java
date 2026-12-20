@@ -7,7 +7,6 @@
 package qupath.ext.gelgenie.djl_processing;
 
 import ai.djl.modality.cv.Image;
-import ai.djl.modality.cv.output.CategoryMask;
 import ai.djl.modality.cv.translator.BaseImageTranslator;
 import ai.djl.ndarray.NDList;
 import ai.djl.translate.Translator;
@@ -16,15 +15,14 @@ import qupath.ext.gelgenie.GelGenieClasses;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
- * A {@link Translator} that post-process the {@link Image} into {@link CategoryMask} with output
- * mask representing the class that each pixel in the original image belong to.
- * This has been modified to work with the packaged nnunet torchscript models
- * (which output a direct mask rather than probabilities).
+ * A {@link Translator} that post-processes the {@link Image} into a {@link GelSegmentationResult}
+ * whose mask represents the class each pixel belongs to. Modified to work with the packaged nnU-Net
+ * torchscript models, which output a direct integer mask rather than class probabilities; as such the
+ * result carries a {@code null} confidence map (no probabilities are available to derive one).
  */
-public class NnUNetSegmentationTranslator extends BaseImageTranslator<CategoryMask> {
+public class NnUNetSegmentationTranslator extends BaseImageTranslator<GelSegmentationResult> {
 
     private SynsetLoader synsetLoader;
     public List<String> classes;
@@ -48,12 +46,7 @@ public class NnUNetSegmentationTranslator extends BaseImageTranslator<CategoryMa
     }
 
     @Override
-    public NDList processInput(TranslatorContext ctx, Image image) {
-        return super.processInput(ctx, image);
-    }
-
-    @Override
-    public CategoryMask processOutput(TranslatorContext ctx, NDList list) {
+    public GelSegmentationResult processOutput(TranslatorContext ctx, NDList list) {
 
         long[] scores = list.get(0).toLongArray();
         int[][] mask = new int[imageHeight][imageWidth];
@@ -65,19 +58,11 @@ public class NnUNetSegmentationTranslator extends BaseImageTranslator<CategoryMa
                 mask[h][w] = Math.toIntExact(scores[index]);
             }
         }
-        return new CategoryMask(classes, mask);
+        // nnU-Net emits an already-argmaxed mask, so no confidence map is available.
+        return new GelSegmentationResult(mask, null);
     }
 
     public static Builder builder() {
-        return new Builder();
-    }
-
-    public static Builder builder(Map<String, ?> arguments) {
-        Builder builder = new Builder();
-
-        builder.configPreProcess(arguments);
-        builder.configPostProcess(arguments);
-
         return new Builder();
     }
 
@@ -101,13 +86,6 @@ public class NnUNetSegmentationTranslator extends BaseImageTranslator<CategoryMa
         public NnUNetSegmentationTranslator build(int imageWidth, int imageHeight) {
             validate();
             return new NnUNetSegmentationTranslator(this, imageWidth, imageHeight);
-        }
-
-        public void configPreProcess(Map<String, ?> arguments) {
-            super.configPreProcess(arguments);
-        }
-        public void configPostProcess(Map<String, ?> arguments) {
-            super.configPostProcess(arguments);
         }
     }
 

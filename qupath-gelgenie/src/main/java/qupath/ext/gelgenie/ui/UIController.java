@@ -47,6 +47,7 @@ import qupath.ext.gelgenie.graphics.EmbeddedBarChart;
 import qupath.ext.gelgenie.models.GelGenieModel;
 import qupath.ext.gelgenie.models.ModelInterfacing;
 import qupath.ext.gelgenie.djl_processing.PytorchManager;
+import qupath.ext.gelgenie.tools.BandDisplay;
 import qupath.ext.gelgenie.tools.BandSorter;
 import qupath.ext.gelgenie.tools.ImageTools;
 import qupath.ext.gelgenie.models.ModelRunner;
@@ -121,6 +122,8 @@ public class UIController {
     private Button autoLabelButton;
     @FXML
     private Button repairSplitBandsButton;
+    @FXML
+    private ToggleButton confidenceDisplayToggle;
     @FXML
     private Button classButton;
     @FXML
@@ -491,6 +494,7 @@ public class UIController {
         labelButton.disableProperty().bind(imageDataProperty.isNull().or(pendingTask.isNotNull()));
         autoLabelButton.disableProperty().bind(imageDataProperty.isNull().or(pendingTask.isNotNull()));
         repairSplitBandsButton.disableProperty().bind(imageDataProperty.isNull().or(pendingTask.isNotNull()));
+        confidenceDisplayToggle.disableProperty().bind(imageDataProperty.isNull().or(pendingTask.isNotNull()));
         classButton.disableProperty().bind(imageDataProperty.isNull().or(pendingTask.isNotNull()));
         autoClassButton.disableProperty().bind(imageDataProperty.isNull().or(pendingTask.isNotNull()));
 
@@ -960,6 +964,21 @@ public class UIController {
      */
     public void repairSplitBands(){
         BandSorter.RepairSplitBands(getAnnotationObjects());
+        fireHierarchyUpdate();
+    }
+
+    /**
+     * Toggles the on-image label for bands/wells between the lane name (L1-1) and the model
+     * confidence. QuPath only paints an object's name, so each mode rewrites the name from the stored
+     * measurements; showing confidence also enables QuPath's name display so it is visible immediately.
+     */
+    public void toggleConfidenceDisplay(){
+        if (confidenceDisplayToggle.isSelected()) {
+            BandDisplay.showConfidence(getAnnotationObjects());
+            qupath.getOverlayOptions().setShowNames(true);
+        } else {
+            BandDisplay.showLabels(getAnnotationObjects());
+        }
         fireHierarchyUpdate();
     }
 
