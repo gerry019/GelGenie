@@ -42,19 +42,24 @@ functional but partly incomplete on the Java side and carries some leftover debu
 
 Package root is `python-gelgenie/gelgenie/`, split into:
 
-- **`classical_tools/`** — non-ML segmentation (watershed / multi-Otsu), mostly legacy.
+- **`classical_tools/`** — non-ML segmentation (watershed / multi-Otsu), the classical baseline in evaluation.
 - **`segmentation/`** — the deep-learning core:
   - `networks/` — U-Net / MONAI model gateways (`model_configure`).
   - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep.
   - `training/` — `core_training.py` (`TrainingHandler`), setup helpers, and a large
     `config_files/` tree of TOML configs.
-  - `evaluation/` — inference/eval (`core_functions.py`), the standalone `gel_analysis.py` lane
-    pipeline, and the `quick_seg` CLI.
-  - `helper_functions/`, `checkpoint_handling/` (2→3-class transfer-learning scripts),
-    `bioimage_io_handling/`, `nnunet_scripting_analysis/`.
+  - `evaluation/` — inference/eval (`core_functions.py`), the standalone lane pipelines
+    (`quantitative_analysis_well_guided.py`, `quantitative_analysis_well_independent.py`), and the
+    `quick_seg` CLI.
+  - `helper_functions/`, `checkpoint_handling/` (2→3-class transfer-learning scripts).
+- **`model_packaging/`** — `export_model` CLI (TorchScript/ONNX for QuPath) and `bioimage_io/`
+  (BioImage.IO/DeepImageJ packaging + ImageJ macros). Export is due a review alongside the QuPath side.
+- **`legacy/`** — reference-only code, **excluded from the installed package** (`pyproject.toml`) and not
+  maintained: `data_scripts/` (incl. the `data_split.py` that moves files on import), `eddie/`,
+  `nnunet_scripting_analysis/`, `notebook_testing_and_evaluation/`. Never import these to "test" them.
 
-Sibling non-package dirs (`paper_figure_generation/`, `other_visualizations/`, `prototype_frontend/`)
-are reproducibility/scratch material, not part of the installed package.
+Sibling non-package dir `figures_and_plots/` (`nat_comms_2025_figures/` = the original paper's
+analysis, `other_visualizations/`) is reproducibility material, not part of the installed package.
 
 ### Install & run
 
@@ -72,9 +77,7 @@ CLI entry points:
 |------------------|--------------------------------------------|
 | `gelseg_train`   | Train a segmentation model                 |
 | `quick_seg`      | Run inference / evaluation on a folder     |
-| `pull_model`     | Fetch model/server data                    |
 | `export_model`   | Export a model (e.g. to TorchScript)       |
-| `gen_eddie_qsub` | Generate an EDDIE-cluster batch script     |
 
 **Training is TOML-config-driven.** Configs live under `segmentation/training/config_files/`.
 Parameters are merged in priority order: **CLI flags > `--parameter_config` > `--user_default_config`
@@ -152,7 +155,7 @@ Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Gertrude threaded a `
 parameter through both components (models default to 2 for backward compatibility).
 
 - **Python:** dataloaders, augmentations, training metrics (per-class Dice), visualisation, and the
-  `gel_analysis.py` lane pipeline support 3 classes.
+  lane pipelines (`quantitative_analysis_well_*.py`) support 3 classes.
 - **Java — works:** the **DJL/TorchScript** inference path splits the output into separate
   **"Gel Band"** and **"Well"** annotation classes (distinct colours; `BandID` vs `WellID`).
 - **Java — does NOT yet work:** the **OpenCV/ONNX** path is still hardcoded to 2 classes; and wells
@@ -191,12 +194,12 @@ parameter through both components (models default to 2 for backward compatibilit
 - `segmentation/training/core_training.py`: left-in `DEBUG:` `rprint(...)` + `sys.stdout.flush()`
   lines (e.g. 436, 452, 468, 543, 553); W&B hardcoded to `entity='gertrude-university-of-malta'`,
   `project='Wells'` (lines 144/148).
-- `segmentation/evaluation/gel_analysis.py:257`: blocking `input()` for ladder sizes — hangs batch
-  runs. Lane clustering is **one-well-per-lane**, not DBSCAN.
+- `segmentation/evaluation/quantitative_analysis_well_*.py`: prompt with `input()` for the ladder lane and
+  sizes unless `--non_interactive` is passed; the two scripts duplicate most of their code. The well-guided
+  one clusters **one well per lane**; the well-independent one uses DBSCAN on band x-centroids.
 - `segmentation/checkpoint_handling/*.py`: hardcoded Colab `sys.path`/paths.
 - `segmentation/evaluation/core_functions.py` `segment_and_plot`: hardcodes band/well colours,
   ignoring the passed arguments.
-- `gelgenie_catalog_creation.py:24`: writes to a hardcoded `/Users/matt/Desktop/catalog.json`.
 
 **Java**
 - `GelGenie.java:53`: leftover `System.err.println("GelGenie.installExtension HIT")` debug print.

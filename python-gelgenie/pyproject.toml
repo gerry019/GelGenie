@@ -54,7 +54,7 @@ onnx = [
     "onnxsim>=0.8",
     "onnxscript>=0.7",
 ]
-# Training-curve figures in segmentation/nnunet_scripting_analysis
+# Plots in figures_and_plots and the legacy nnU-Net scripts
 plotting = ["seaborn>=0.13"]
 all = ["gelgenie[wandb,onnx,plotting]"]
 
@@ -64,18 +64,16 @@ Repository = "https://github.com/mattaq31/GelGenie"
 
 [project.scripts]
 gelseg_train = "gelgenie.segmentation.routine_training:segmentation_network_trainer"
-gen_eddie_qsub = "gelgenie.segmentation.routine_training:generate_eddie_batch_file"
-pull_model = "gelgenie.segmentation.helper_functions.general_functions:pull_server_data"
 quick_seg = "gelgenie.segmentation.evaluation:segmentation_pipeline"
-export_model = "gelgenie.segmentation.helper_functions:export_model"
+export_model = "gelgenie.model_packaging:export_model"
 
 [tool.setuptools.packages.find]
-include = ["gelgenie*"]  # leaves out paper_figure_generation, other_visualizations and prototype_frontend
+include = ["gelgenie*"]  # leaves out figures_and_plots
+exclude = ["gelgenie.legacy*"]  # kept in the repo for reference only, never installed
 namespaces = false
 
 # Non-Python files read at runtime
 [tool.setuptools.package-data]
-"gelgenie.segmentation" = ["EDDIE_scripts/*.sh"]
 "gelgenie.segmentation.training" = [
     "config_files/defaults/*.toml",
     "config_files/final_paper_configs/*.toml",

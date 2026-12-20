@@ -24,20 +24,23 @@ To install the GelGenie python package and its dependencies in development mode:
 ## Code Organization
 The root directory for all python code is `python-gelgenie`.  Within this directory, the code is organized as follows:
 - `gelgenie` contains the main package code, including the model architectures, training and evaluation scripts, and the CLI commands.
-- `prototype_frontend` contains an initial draft setup for the GelGenie GUI, built using Electron.  We eventually discarded this prototype in favour of the QuPath extension, but it should still be functional.  Unfortunately, only classical tools are available with this prototype.
-- `paper_figure_generation` contains the entire analysis code (a mixture of Python scripts and Jupyter notebooks) used to generate the results and plots in the main GelGenie paper. This code is not intended for general use, but is provided for transparency and reproducibility.  The code here makes use of the functions within the `gelgenie` package. 
+- `figures_and_plots` contains analysis code that is not part of the package:
+    - `nat_comms_2025_figures` contains the entire analysis code (a mixture of Python scripts and Jupyter notebooks) used to generate the results and plots in the main GelGenie paper. This code is not intended for general use, but is provided for transparency and reproducibility.  The code here makes use of the functions within the `gelgenie` package.
+    - `other_visualizations` contains scripts for additional figures and animations.
+- The original Electron prototype GUI has been removed; it is archived with the paper's code on Zenodo and remains in this repository's git history.
 
 The `gelgenie` package is organized as follows:
 
-- `classical_tools` contains a suite of functions for using watershed or multiotsu thresholding for segmentation.  The main file containing the most important functions is `watershed_segmentation.py`.  The other files contain various early implementations of a band detection system that are now unused by the main codebase.
+- `classical_tools` contains watershed and multiotsu thresholding segmentation (`watershed_segmentation.py`), used as a classical baseline when evaluating models.
 - `segmentation` contains the main deep learning architectures and training systems.   Functionality is split up into folders as follows:
     - `data_handling`: Contains functions for preparing and augmenting datasets, as well as the dataset classes themselves.
     - `networks`:  Contains the main U-Net architectures.  Most networks are imported from dependencies with minor tweaks, but the setup allows for the easy addition of new custom architectures. **Thesis development version:** adds the DAUNet architecture (`networks/DAUNet`).
     - `training`: Contains functions for training models, including the main training loop and the training configuration class.  Also contains several example configuration files.**Thesis development version:** adds three-class training support and TPU training via PyTorch/XLA (in `core_training.py`).
     - `evaluation`: Contains functions for model inference and evaluation, along with comparisons with classical methods.**Thesis development version:** adds the well-guided and well-independent post-segmentation analysis pipelines (`quantitative_analysis_well_guided.py` and `quantitative_analysis_well_independent.py`).
-    - `helper_functions`: Contains a variety of helper functions used throughout the package such as loss functions, converters and model exporters.
+    - `helper_functions`: Contains a variety of helper functions used throughout the package such as loss functions, metrics and plotting.
     - `checkpoint_handling` *(thesis development version)*: Contains scripts for inspecting a two-class checkpoint and converting it into a three-class model for transfer learning.
-    - Other: `EDDIE_scripts` contains scripts for running the code on the EDDIE cluster, `notebook_testing_and_evaluation` contains scratch-style Jupyter notebooks for testing and evaluating the code, and `nnunet_scripting_analysis` contains scripts for preparing datasets for nnunet, converting results and exporting the nnunet model to torchscript format.
+- `model_packaging` contains model exporters: TorchScript and ONNX conversion for the GelGenie QuPath extension (the `export_model` command) and BioImage.IO packaging for ImageJ/DeepImageJ (`bioimage_io`).
+- `legacy` contains older code kept for reference only and not installed with the package: dataset preparation scripts, EDDIE cluster tools, nnU-Net scripts and early scratch notebooks.  Several of these scripts move or overwrite files as soon as they are run, so read them before using them (see `legacy/README.md`).
 
 ## Training a Model
 
@@ -49,7 +52,7 @@ Preparing data for training is simple - you simply need to create two folders, o
 
 **Thesis development version:** for three-class segmentation, mask pixel values should represent background (0), bands (1) and wells (2).
 
-Once the dataset is prepared, you will need to split it into a training, validation and test set partition.  You can do this manually, adapt our `data_handling/data_split.py` function or generate the split on the fly using the `split_training_dataset` flag (only available for a single input folder currently).  If you use our Zenodo datasets, the data has already been split for training.
+Once the dataset is prepared, you will need to split it into a training, validation and test set partition.  You can do this manually, adapt our `legacy/data_scripts/data_split.py` script (read it first: it moves files) or generate the split on the fly using the `split_training_dataset` flag (only available for a single input folder currently).  If you use our Zenodo datasets, the data has already been split for training.
 
 ### Setting up Training Config
 
@@ -161,8 +164,7 @@ These commands can be run from anywhere using a command line terminal.  They dir
     - **Thesis development version:** the `--map_colour` option has been replaced by `--band_colour` and `--well_colour`, so bands and wells can be coloured separately.
 - `export_model`: Main function for converting a PyTorch model checkpoint into either an onnx or torchscript format model for use by the GelGenie QuPath extension.  Full options and parameters available by running `export_model --help`.
     - **Thesis development version:** ONNX export requires additional packages, which can be installed using `pip install -e ".[onnx]"`.
-- `pull_model`: Helper function to extract model logs and checkpoints from the EDDIE server (assuming you have already setup ssh keypairing with your account).  Could potentially be translated for other servers too.  Full options and parameters available by running `pull_model --help`.
-- `gen_eddie_qsub`: Helper function to generate a batch file for the EDDIE server (could also be translated for other servers).  Full options and parameters available by running `gen_eddie_qsub --help`.
+- The former EDDIE cluster commands `pull_model` and `gen_eddie_qsub` are no longer installed.  They are kept in `gelgenie/legacy/eddie/eddie_tools.py`.
 
 ## Developing new Models and Features
 

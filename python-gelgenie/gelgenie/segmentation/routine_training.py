@@ -6,39 +6,6 @@ import sys
 import rich_click as click
 import os
 
-segmentation_folder = os.path.abspath(os.path.join(__file__, os.path.pardir))
-
-
-@click.command()
-@click.option('--config_name', '-c', default=None,
-              help='[String] Name or path of the config file to be read in (without .toml)')
-@click.option('--batch_file', '-b', default=None,
-              help='[String] Name or path of the batch file to be generated (with/without .sh)')
-def generate_eddie_batch_file(config_name, batch_file):
-    """
-    Generates a batch file for running model training on the eddie cluster.
-    """
-
-    default_batch_file = os.path.join(segmentation_folder, 'EDDIE_scripts', 'eddie_model_training_template.sh')
-
-    with open(default_batch_file, 'r') as f:
-        template_lines = f.readlines()
-
-    for index, line in enumerate(template_lines):
-        if 'YYYYYY' in line:
-            if os.path.exists(config_name):
-                template_lines[index] = 'gelseg_train --parameter_config %s\n' % config_name
-            else:
-                template_lines[index] = template_lines[index].replace('YYYYYY', config_name.replace('.toml', ''))
-            break
-
-    if '.sh' not in batch_file:
-        batch_file = batch_file + '.sh'
-
-    with open(batch_file, 'w') as f:
-        for line in template_lines:
-            f.write(line)
-
 
 @click.command()
 # config param
