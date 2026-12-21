@@ -8,8 +8,9 @@ Evaluation pipelines: run segmentation methods on sets of gels, then score, plot
   * evaluate(): with ground-truth masks.  Scores every method (metrics.segmentation_metrics), saves its
     label maps, a comparison figure per gel and the metric tables (evaluation.tables).
   * segment(): without masks.  Saves the label maps and a comparison figure per gel.
-  * segment_and_quantitate() / segment_and_plot(): the older interface (pre-loaded models plus folders), kept for the
-    paper scripts.  They build Methods and GelSets and call the two functions above.
+
+The older interface used by the paper's scripts (segment_and_quantitate, segment_and_plot) is in
+evaluation.legacy_paper_functions.
 
 Building blocks, for scripts that need something else: evaluation.models (Method, load_model, classical_methods,
 precomputed_method), evaluation.test_sets (GelSet, select_gel_sets, PRESETS), evaluation.predict, plotting.evaluation_figures,
@@ -34,17 +35,14 @@ from rich import print as rprint
 from tqdm import tqdm
 
 from gelgenie.segmentation.data_handling.dataloaders import ImageDataset, ImageMaskDataset
-from gelgenie.segmentation.evaluation.models import (classical_methods, describe, model_method, precomputed_method,
-                                                     shared_preprocessing)
+from gelgenie.segmentation.evaluation.models import describe, shared_preprocessing
 from gelgenie.segmentation.evaluation.predict import predict, unpad_slices
 from gelgenie.segmentation.evaluation.run_folder import write_run_info
 from gelgenie.segmentation.evaluation.tables import comparison_markdown, write_group_tables
-from gelgenie.segmentation.evaluation.test_sets import gel_sets_from_folders
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
 from gelgenie.segmentation.helper_functions.segments import KNOWN_SEGMENTS, to_model_labels, to_shared_labels
 from gelgenie.segmentation.metrics.segmentation_metrics import GROUPS, score_image
-from gelgenie.segmentation.plotting.evaluation_figures import (DEFAULT_BAND_COLOUR, DEFAULT_WELL_COLOUR,
-                                                               class_colours, display_stretch, save_comparison_figure,
+from gelgenie.segmentation.plotting.evaluation_figures import (class_colours, display_stretch, save_comparison_figure,
                                                                save_label_maps)
 
 
@@ -95,11 +93,9 @@ def _load_gel_set(gel_set, preprocessing, percentile_norm, with_masks):
     return ImageDataset(gel_set.image_dir, preprocessing['n_channels'], **settings)
 
 
-def _model_output_folder(output_folder, method, set_folder, image_name):
-    """Creates and returns per_model/<method>/<dataset>/<image>/."""
-    folder = os.path.join(output_folder, 'per_model', method.label, set_folder, image_name)
-    create_dir_if_empty(folder)
-    return folder
+def model_output_folder(output_folder, method_label, dataset, image_name):
+    """Folder of one method's outputs for one gel (model_outputs=True): per_model/<method>/<dataset>/<image>/."""
+    return os.path.join(output_folder, 'per_model', method_label, _folder_name(dataset), image_name)
 
 
 def _panel_title(method, scores):
@@ -135,7 +131,10 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
             images.append(f'{gel_set.name}/{name}')
             panels = []
             for method in methods:
-                image_folder = _model_output_folder(output_folder, method, set_folder, name) if model_outputs else None
+                image_folder = None
+                if model_outputs:
+                    image_folder = model_output_folder(output_folder, method.label, gel_set.name, name)
+                    create_dir_if_empty(image_folder)
                 prediction = predict(method, sample, gray, device, tta, work_folder=image_folder)
                 if model_outputs:
                     save_label_maps(image_folder, name, prediction.labels, prediction.confidence, colours,
@@ -210,66 +209,3 @@ def segment(methods, gel_sets, output_folder, tta=False, percentile_norm=False, 
     """
     _run(methods, gel_sets, output_folder, False, tta, percentile_norm, minmax_norm, device, colours, figures,
          model_outputs, confidence_figures, False, run_info)
-
-
-def _methods_from_models(models, model_names, run_classical_techniques, nnunet_models_and_folders, mask_classes):
-    methods = [model_method(model, name) for model, name in zip(models, model_names)]
-    if run_classical_techniques and classical_methods_allowed(methods, mask_classes):
-        methods += classical_methods()
-    for name, folder in nnunet_models_and_folders or []:
-        methods.append(precomputed_method(name, folder))
-    return methods
-
-
-def segment_and_quantitate(models, model_names, input_folder, mask_folder, output_folder,
-                           minmax_norm=False, percentile_norm=False, multi_augment=False, images_per_row=None,
-                           run_classical_techniques=False, nnunet_models_and_folders=None,
-                           band_colour=DEFAULT_BAND_COLOUR, well_colour=DEFAULT_WELL_COLOUR, num_classes: int = 3,
-                           invert_images=False, image_names=None, device='cpu', run_info=None, model_outputs=False):
-    """
-    Segments the gels in input_folder with pre-loaded models and scores them against the masks in mask_folder
-    (older interface to evaluate(); see the module docstring for the outputs).
-    :param models: Pre-loaded PyTorch segmentation models (what they segment comes from their .segments, else from
-                   their number of output channels)
-    :param model_names: Name for each model (list)
-    :param input_folder: Folder of gel images, or a list of folders
-    :param mask_folder: Matching folder(s) of ground-truth masks
-    :param output_folder: Output folder
-    :param minmax_norm: Min-max normalise images before segmentation
-    :param percentile_norm: Percentile normalise images before segmentation
-    :param multi_augment: Test-time augmentation
-    :param images_per_row: No longer used (comparison figures have two columns)
-    :param run_classical_techniques: Also run watershed and multi-Otsu (band-only: skipped unless every model is
-                                     band-only and num_classes is 2)
-    :param nnunet_models_and_folders: List of (name, folder) of pre-computed band label maps, e.g. from nnU-Net
-    :param band_colour: Band colour in maps and figures (RGB)
-    :param well_colour: Well colour in maps and figures (RGB)
-    :param num_classes: Classes labelled in the masks (2: bands only, 3: bands and wells)
-    :param invert_images: Invert the images before segmentation
-    :param image_names: Only process these image files (default: every image in input_folder)
-    :param device: Device for the models
-    :param run_info: Settings for run_info.toml (None: no file)
-    :param model_outputs: Also save each model's label maps (per_model/<model>/<dataset>/<image>/)
-    :return: {metric group: per-image pandas DataFrame}
-    """
-    methods = _methods_from_models(models, model_names, run_classical_techniques, nnunet_models_and_folders,
-                                   num_classes)
-    gel_sets = gel_sets_from_folders(input_folder, mask_folder, invert_images, image_names)
-    return evaluate(methods, gel_sets, output_folder, tta=multi_augment, percentile_norm=percentile_norm,
-                    minmax_norm=minmax_norm, device=device, colours=class_colours(band_colour, well_colour),
-                    run_info=run_info, model_outputs=model_outputs)
-
-
-def segment_and_plot(models, model_names, input_folder, output_folder, minmax_norm=False, percentile_norm=False,
-                     multi_augment=False, images_per_row=None, run_classical_techniques=False,
-                     nnunet_models_and_folders=None, band_colour=DEFAULT_BAND_COLOUR, well_colour=DEFAULT_WELL_COLOUR,
-                     invert_images=False, image_names=None, device='cpu', model_outputs=False):
-    """
-    Segments the gels in input_folder with pre-loaded models, without scoring (older interface to segment()).
-    Parameters as for segment_and_quantitate.  Classical methods only run if every model is band-only.
-    """
-    methods = _methods_from_models(models, model_names, run_classical_techniques, nnunet_models_and_folders, 2)
-    gel_sets = gel_sets_from_folders(input_folder, None, invert_images, image_names)
-    segment(methods, gel_sets, output_folder, tta=multi_augment, percentile_norm=percentile_norm,
-            minmax_norm=minmax_norm, device=device, colours=class_colours(band_colour, well_colour),
-            model_outputs=model_outputs)

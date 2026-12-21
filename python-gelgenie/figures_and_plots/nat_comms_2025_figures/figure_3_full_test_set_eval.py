@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from os.path import join
-from gelgenie.segmentation.evaluation.core_functions import segment_and_plot, segment_and_quantitate
+from gelgenie.segmentation.evaluation.legacy_paper_functions import segment_and_plot, segment_and_quantitate
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
 from gelgenie.segmentation.evaluation import model_eval_load
 

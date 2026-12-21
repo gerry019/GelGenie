@@ -15,7 +15,9 @@ import pytest
 import toml
 
 from gelgenie.segmentation.evaluation import model_eval_load
-from gelgenie.segmentation.evaluation.core_functions import segment_and_quantitate
+from gelgenie.segmentation.evaluation.core_functions import evaluate
+from gelgenie.segmentation.evaluation.models import load_model
+from gelgenie.segmentation.evaluation.test_sets import gel_sets_from_folders
 
 pytestmark = pytest.mark.needs_data
 
@@ -38,9 +40,8 @@ def test_best_epoch_checkpoint_exists_and_loads(real_paths):
 @pytest.mark.slow
 def test_band_dice_on_labelled_test_gels(real_paths, request, tmp_path):
     model_dir, data_dir = real_paths
-    classes = toml.load(model_dir / 'config.toml')['model']['classes']
     output = tmp_path / 'out'
-    segment_and_quantitate([model_eval_load(str(model_dir), 'best')], ['model'], str(data_dir / 'test_images'),
-                           str(data_dir / 'test_masks'), str(output), num_classes=classes)
+    gels = gel_sets_from_folders(str(data_dir / 'test_images'), str(data_dir / 'test_masks'))
+    evaluate([load_model(str(model_dir), 'best', label='model')], gels, str(output))
     summary = pd.read_csv(output / 'metrics' / 'band' / 'summary.csv').set_index(['method', 'metric'])
     assert summary.loc[('model', 'dice'), 'mean'] >= request.config.getoption('--min-dice')

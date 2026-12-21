@@ -3,7 +3,7 @@
 
 """Evaluation: per-image metrics and their empty-mask rules, what each model is scored on (its segments), the
 evaluate / segment pipelines with their output layout, the older segment_and_quantitate / segment_and_plot
-interface, test-set selection and the quick_seg CLI.
+interface (legacy_paper_functions, deprecated), test-set selection and the quick_seg CLI.
 
 A ThresholdModel recovers the synthetic masks exactly, so a correct pipeline must report perfect scores and
 reproduce the ground-truth masks pixel for pixel (which also checks padding and unpadding).
@@ -17,7 +17,8 @@ import toml
 from PIL import Image
 
 from conftest import ThresholdModel
-from gelgenie.segmentation.evaluation.core_functions import evaluate, segment, segment_and_plot, segment_and_quantitate
+from gelgenie.segmentation.evaluation.core_functions import evaluate, segment
+from gelgenie.segmentation.evaluation.legacy_paper_functions import segment_and_plot, segment_and_quantitate
 from gelgenie.segmentation.evaluation.models import classical_methods, model_method
 from gelgenie.segmentation.evaluation.run_folder import prepare_run_folder
 from gelgenie.segmentation.evaluation.test_sets import GelSet, gel_sets_from_folders, select_gel_sets
@@ -445,3 +446,11 @@ def test_quick_seg_cli_on_a_data_root_with_several_models(make_gel_set, make_exp
     assert len(info['images']) == 3
     assert set(pd.read_csv(run / 'metrics' / 'well' / 'per_image.csv')['method']) == {'three', 'wells'}
     assert set(pd.read_csv(run / 'metrics' / 'band' / 'per_image.csv')['method']) == {'three'}
+
+
+def test_older_interface_is_marked_deprecated(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(n=1)
+    with pytest.warns(DeprecationWarning, match='evaluate'):
+        segment_and_quantitate([ThresholdModel(3)], ['model'], str(image_dir), str(mask_dir), str(tmp_path / 'a'))
+    with pytest.warns(DeprecationWarning, match='segment'):
+        segment_and_plot([ThresholdModel(3)], ['model'], str(image_dir), str(tmp_path / 'b'))
