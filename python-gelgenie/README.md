@@ -55,7 +55,7 @@ Once the dataset is prepared, you will need to split it into a training, validat
 
 ### Setting up Training Config
 
-There are a large number of different configuration options available for training.  The easiest way to supply these options and keep track of your selections is to use .toml configuration files.  An example config file used for the GelGenie paper is available at `training/config_files/final_paper_configs/base_unet_training_only.toml`.
+There are a large number of different configuration options available for training.  The easiest way to supply these options and keep track of your selections is to use .toml configuration files.  An example config file used for the GelGenie paper is available at `training/config_files/training_configs/nat_comms_2025_configs/base_unet_training_only.toml`.
 
 **Thesis development version:** for three-class masks, set `classes` to 3 in the model settings; the number of classes used for data loading is then set automatically. Where class-specific loss weighting is used, a weight should be defined for each of the three classes. To train on TPU hardware, set `device` to `"tpu"` in the processing settings (requires PyTorch/XLA); if a TPU is not available, training falls back to GPU or CPU.
 

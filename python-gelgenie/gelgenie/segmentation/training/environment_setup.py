@@ -14,22 +14,18 @@ global_default_config = toml.load(os.path.join(defaults_folder,
                                                'global_defaults.toml'))
 
 
+user_default_configs = {'matthew': 'MA_default.toml'}
+
+
 def get_user_config(user):
     """
-    Loads default user config for specified user.
-    :param user: Currently only kiros or matthew
+    Loads a user's default config from the defaults folder.
+    :param user: User name, one of the keys of `user_default_configs`
     :return: Dictionary of training parameters
     """
-    if user == 'kiros':
-        kwargs = toml.load(os.path.join(defaults_folder,
-                                        'KK_default.toml'))
-    elif user == 'matthew':
-        kwargs = toml.load(os.path.join(defaults_folder,
-                                        'MA_default.toml'))
-    else:
-        raise RuntimeError(f'User {user} not recognized')
-
-    return kwargs
+    if user not in user_default_configs:
+        raise RuntimeError(f'User {user} not recognized, available users: {", ".join(user_default_configs)}')
+    return toml.load(os.path.join(defaults_folder, user_default_configs[user]))
 
 
 def cli_sort_and_classify(params):

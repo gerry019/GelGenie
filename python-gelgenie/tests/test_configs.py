@@ -12,7 +12,7 @@ from gelgenie.segmentation.networks import available_models
 from gelgenie.segmentation.training import environment_setup as es
 
 CONFIG_DIR = Path(es.training_folder) / 'config_files'
-SHIPPED_CONFIGS = sorted((CONFIG_DIR / 'final_paper_configs').glob('*.toml'))
+SHIPPED_CONFIGS = sorted((CONFIG_DIR / 'training_configs' / 'nat_comms_2025_configs').glob('*.toml'))
 
 
 def minimal_config(**training):
@@ -30,7 +30,7 @@ def test_shipped_config_is_complete_and_valid(path):
     assert params['model']['model_name'] in available_models
 
 
-@pytest.mark.parametrize('user', ['matthew', 'kiros'])
+@pytest.mark.parametrize('user', sorted(es.user_default_configs))
 def test_user_default_config_uses_a_registered_model(user):
     assert es.get_user_config(user)['model']['model_name'] in available_models
 
