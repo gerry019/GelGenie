@@ -77,18 +77,14 @@ exclude = [
     "gelgenie.legacy*",  # kept in the repo for reference only, never installed
     "gelgenie.scripts*",  # one-off analysis scripts, run from the repo
     "gelgenie.model_packaging.bioimage_io*",  # dev scripts with hardcoded paths, plus ImageJ macros linked from the README
-    # 2023 prototyping configs, kept in the repo only
-    "gelgenie.segmentation.training.config_files.training_configs.Aug23",
-    "gelgenie.segmentation.training.config_files.training_configs.Nov23",
-    "gelgenie.segmentation.training.config_files.training_configs.expired",
 ]
 namespaces = true
 
 # Non-Python files read at runtime
 [tool.setuptools.package-data]
 "gelgenie.segmentation.training.config_files.defaults" = ["*.toml"]
-"gelgenie.segmentation.training.config_files.training_configs.nat_comms_2025_configs" = ["*.toml"]
-"gelgenie.segmentation.training.config_files.training_configs.three_class_2027" = ["*.toml"]
+"gelgenie.segmentation.training.config_files.specific_models.nat_comms_2025_configs" = ["*.toml"]
+"gelgenie.segmentation.training.config_files.specific_models.three_class_2027" = ["*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

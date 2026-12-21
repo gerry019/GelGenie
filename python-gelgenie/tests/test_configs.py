@@ -12,7 +12,7 @@ from gelgenie.segmentation.networks import available_models
 from gelgenie.segmentation.training import environment_setup as es
 
 CONFIG_DIR = Path(es.training_folder) / 'config_files'
-SHIPPED_CONFIGS = sorted((CONFIG_DIR / 'training_configs' / 'nat_comms_2025_configs').glob('*.toml'))
+SHIPPED_CONFIGS = sorted((CONFIG_DIR / 'specific_models' / 'nat_comms_2025_configs').glob('*.toml'))
 
 
 def minimal_config(**training):

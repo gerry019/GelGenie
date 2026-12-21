@@ -47,8 +47,8 @@ Package root is `python-gelgenie/gelgenie/`, split into:
   - `networks/` — U-Net / MONAI model gateways (`model_configure`).
   - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep.
   - `training/` — `core_training.py` (`TrainingHandler`), setup helpers, and a large
-    `config_files/` tree of TOML configs (`defaults/`, and `training_configs/` with `nat_comms_2025_configs/` and
-    the new `three_class_2027/`; `Aug23`/`Nov23`/`expired` are 2023 prototyping configs, not shipped).
+    `config_files/` tree of TOML configs (`defaults/`, and `specific_models/` with `nat_comms_2025_configs/` and
+    the new `three_class_2027/`).
   - `evaluation/` — inference/eval (`core_functions.py`), the standalone lane pipelines
     (`quantitative_analysis_well_guided.py`, `quantitative_analysis_well_independent.py`), and the
     `quick_seg` CLI.

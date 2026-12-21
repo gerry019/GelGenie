@@ -12,7 +12,7 @@ it is not maintained, and it is not updated when the rest of the package changes
   (formerly the `gen_eddie_qsub` and `pull_model` commands). Training itself no longer has EDDIE-specific
   settings: the `pe` (cores requested) option is gone, and `num_workers` is no longer capped at `pe`, so set
   `num_workers` to at most the number of cores requested for the job. The Nature Communications 2025 configs
-  (`training_configs/nat_comms_2025_configs/`) still carry the EDDIE paths and `pe` values they were run with.
+  (`specific_models/nat_comms_2025_configs/`) still carry the EDDIE paths and `pe` values they were run with.
 - `nnunet_scripting_analysis/`: dataset conversion, inference, TorchScript packaging and plotting
   scripts for the nnU-Net comparison in the original paper.
 - `notebook_testing_and_evaluation/`: scratch Jupyter notebooks from early development.
