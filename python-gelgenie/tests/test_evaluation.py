@@ -121,6 +121,7 @@ def test_merged_foreground_dice_ignores_band_well_mixups(make_gel_set, tmp_path)
     segment_and_quantitate([SwappedClassModel(3)], ['model'], str(image_dir), str(mask_dir), str(output),
                            num_classes=3)
     assert read_metric(output, 'Merged Foreground Dice Score') == pytest.approx(1.0, abs=1e-4)
+    assert read_metric(output, 'Hausdorff Distance') == 0  # same foreground outline
     for metric in ('Band Dice Score', 'Well Dice Score', 'Mean Band-Well Dice Score'):
         assert read_metric(output, metric) == pytest.approx(0.0, abs=1e-4), metric
 

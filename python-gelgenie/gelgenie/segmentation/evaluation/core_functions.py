@@ -597,10 +597,12 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
                     record(f"{cls_name} F1", image_name, mname, f1_cls)
 
 
-            # Hausdorff distance calculation here
-            # Extract boundary points of segmentation maps
-            ground_truth_boundary = np.argwhere(find_boundaries(gt_one_hot[:, 1:, ...].cpu().numpy().squeeze().astype(int), mode="outer"))
-            prediction_boundary = np.argwhere(find_boundaries(torch_one_hot[:, 1:, ...].cpu().numpy().squeeze().astype(int), mode="outer"))
+            # Hausdorff distance between the merged foreground (bands + wells) boundaries, in pixels.  Built from 2D
+            # masks: stacking the band and well channels would make the class axis a third spatial dimension.
+            gt_foreground = (1 - gt_one_hot[0, 0, ...]).cpu().numpy().astype(int)
+            pred_foreground = (1 - torch_one_hot[0, 0, ...]).cpu().numpy().astype(int)
+            ground_truth_boundary = np.argwhere(find_boundaries(gt_foreground, mode="outer"))
+            prediction_boundary = np.argwhere(find_boundaries(pred_foreground, mode="outer"))
 
             hausdorff_distance = symmetric_hausdorff(ground_truth_boundary, prediction_boundary, np_image.shape)
 
