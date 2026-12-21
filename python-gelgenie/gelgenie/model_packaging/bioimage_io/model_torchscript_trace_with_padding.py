@@ -3,6 +3,8 @@
 
 # DISCLAIMER:  In pytorch this model appeared to work well but in deepimagej it warped all input images.  Not sure why this would happen.
 import os
+
+import rich_click as click
 import torch
 import torch.nn as nn
 
@@ -47,18 +49,29 @@ class ModelWithSymmetricPadding(nn.Module):
 
         return formatted_mask
 
-model_paths = ['/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/December 2023/unet_dec_21',
-               '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/December 2023/unet_dec_21_finetune']
-epochs = [579, 590]
+@click.command()
+@click.option('--experiment_dir', '-d', required=True, multiple=True, type=click.Path(exists=True, file_okay=False),
+              help='Model experiment folder (repeat for several models).')
+@click.option('--epoch', '-e', required=True, multiple=True, type=int,
+              help='Checkpoint epoch, one per --experiment_dir, in the same order.')
+def main(experiment_dir, epoch):
+    """Traces each model with built-in padding into <experiment_dir>/torchscript_checkpoints."""
+    if len(experiment_dir) != len(epoch):
+        raise click.BadParameter('Give one --epoch for each --experiment_dir.')
 
-for model_path, epoch in zip(model_paths, epochs):
-    output_folder = os.path.join(model_path, 'torchscript_checkpoints')
-    create_dir_if_empty(output_folder)
-    output_file_name = os.path.basename(model_path) + '_epoch_' + str(epoch) + '_inbuilt_padding'
-    net = model_eval_load(model_path, epoch)
+    for model_path, model_epoch in zip(experiment_dir, epoch):
+        output_folder = os.path.join(model_path, 'torchscript_checkpoints')
+        create_dir_if_empty(output_folder)
+        output_file_name = (os.path.basename(os.path.normpath(model_path)) + '_epoch_' + str(model_epoch)
+                            + '_inbuilt_padding')
+        net = model_eval_load(model_path, model_epoch)
 
-    dummy_input = torch.zeros((1, 1, 126, 124), dtype=torch.float32)
-    model_with_padding = ModelWithSymmetricPadding(net)
+        dummy_input = torch.zeros((1, 1, 126, 124), dtype=torch.float32)
+        model_with_padding = ModelWithSymmetricPadding(net)
 
-    traced_script_module = torch.jit.trace(model_with_padding, dummy_input)
-    traced_script_module.save(os.path.join(output_folder, output_file_name + '.pt'))
+        traced_script_module = torch.jit.trace(model_with_padding, dummy_input)
+        traced_script_module.save(os.path.join(output_folder, output_file_name + '.pt'))
+
+
+if __name__ == '__main__':
+    main()

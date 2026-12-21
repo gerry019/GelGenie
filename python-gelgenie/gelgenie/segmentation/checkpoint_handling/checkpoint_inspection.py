@@ -1,58 +1,51 @@
 # SPDX-FileCopyrightText: The GelGenie Authors
 # SPDX-License-Identifier: Apache-2.0
 
-import torch
-import sys
+"""
+Reports which layers of a checkpoint would load into a model with a different number of classes, without saving
+anything (checkpoint_conversion.py does the conversion itself).
 
-#  SET PATHS
-sys.path.append("/content/drive/MyDrive/my_projects/GelGenie/python-gelgenie")
+python checkpoint_inspection.py --checkpoint old/checkpoint_epoch_600.pth
+"""
 
-#import to be able to build the model as in gelgenie
-from gelgenie.segmentation.networks import model_configure
-
-# Path to the checkpoint file
-checkpoint_path = "/content/drive/MyDrive/my_projects/checkpoint_epoch_600(1).pth"
-
-# Load the checkpoint, and from it, print out the keys and get the network
-# The checkpoint was built using key and values
-saved_dict = torch.load(checkpoint_path, map_location="cpu")
-saved_state_dict = saved_dict["network"]
-
-print("Loaded checkpoint keys:", saved_dict.keys())
+import rich_click as click
 
 
-#  Build a model as in gel genie (no summary or docstring needed for now)
-model, _, _ = model_configure(
-    device="cpu",
-    model_name="smp_unet",
-    encoder_name="resnet18",
-    classes=3,
-    in_channels=1 # greyscale
-)
-# Get all learnable parameters and shapes
-current_state_dict = model.state_dict()
+@click.command()
+@click.option('--checkpoint', required=True, type=click.Path(exists=True, dir_okay=False),
+              help='Checkpoint (.pth) to inspect.')
+@click.option('--model_name', default='smp_unet', show_default=True, help='Registered architecture name.')
+@click.option('--encoder_name', default='resnet18', show_default=True, help='Encoder used by the checkpoint.')
+@click.option('--classes', default=3, show_default=True, help='Number of classes of the new model.')
+def main(checkpoint, model_name, encoder_name, classes):
+    import torch
+    from gelgenie.segmentation.networks import model_configure
 
-# Create a new dictionary
-filtered_state_dict = {}
-for k, v in saved_state_dict.items(): # For the layers and tensors
-    # i the layer are the tensor shape are the same
-    if k in current_state_dict and v.shape == current_state_dict[k].shape:
-        # Copy that key value pair into the filtered dictionary
-        filtered_state_dict[k] = v
+    saved_dict = torch.load(checkpoint, map_location='cpu')
+    saved_state_dict = saved_dict['network']
+    print('Loaded checkpoint keys:', saved_dict.keys())
 
-# To update the model to that and ignore the missing and unexpected keys which will be also returned
-missing, unexpected = model.load_state_dict(filtered_state_dict, strict=False) # False to avoid errors
+    model, _, _ = model_configure(device='cpu', model_name=model_name, encoder_name=encoder_name,
+                                  classes=classes, in_channels=1)
+    current_state_dict = model.state_dict()
 
-# Print
-print("\n Matching layers loaded")
-for k, v in filtered_state_dict.items():
-    print(f"{k} {v.shape}")
+    # keeps only the layers whose name and shape match the new model
+    filtered_state_dict = {k: v for k, v in saved_state_dict.items()
+                           if k in current_state_dict and v.shape == current_state_dict[k].shape}
+    missing, _ = model.load_state_dict(filtered_state_dict, strict=False)
 
-print("\n Missing layers (not loaded, randomly initialized) ")
-for m in missing:
-    print(f"{m} expected shape {current_state_dict[m].shape}")
+    print('\nMatching layers loaded')
+    for k, v in filtered_state_dict.items():
+        print(f'{k} {v.shape}')
 
-print("\n Unexpected layers (in checkpoint but not in model) ")
-for u in unexpected:
-    print(u)
+    print('\nMissing layers (not loaded, randomly initialised)')
+    for m in missing:
+        print(f'{m} expected shape {current_state_dict[m].shape}')
 
+    print('\nUnexpected layers (in checkpoint but not loaded)')
+    for u in sorted(set(saved_state_dict) - set(filtered_state_dict)):
+        print(f'{u} {saved_state_dict[u].shape}')
+
+
+if __name__ == '__main__':
+    main()

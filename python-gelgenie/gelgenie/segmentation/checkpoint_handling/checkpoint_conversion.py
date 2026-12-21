@@ -1,78 +1,74 @@
 # SPDX-FileCopyrightText: The GelGenie Authors
 # SPDX-License-Identifier: Apache-2.0
 
-import torch
-import sys
+"""
+Converts a trained checkpoint (e.g. a 2-class model) into a starting checkpoint for a model with a different number of
+classes (e.g. 3: background, bands and wells), for transfer learning.  Every layer whose shape still matches is copied
+over; the rest (the segmentation head) keeps its random initialisation.  A fresh optimiser and scheduler are saved
+alongside, since the old ones do not fit the new head.
 
-#  SET PATHS
-sys.path.append("/content/drive/MyDrive/my_projects/GelGenie/python-gelgenie")
+python checkpoint_conversion.py --checkpoint old/checkpoint_epoch_600.pth --output new/checkpoint_epoch_600.pth
+"""
 
-# import to be able to build the model as in gelgenie
-from gelgenie.segmentation.networks import model_configure
-from gelgenie.segmentation.training.training_setup import core_setup
+import rich_click as click
 
-# Path to the checkpoint file (old model with 2 classes)
-checkpoint_path = "/content/drive/MyDrive/my_projects/checkpoint_epoch_600(1).pth"
 
-# Load the checkpoint, and from it, print out the keys and get the network
-saved_dict = torch.load(checkpoint_path, map_location="cpu")
-saved_state_dict = saved_dict["network"]
-print("Loaded checkpoint keys:", saved_dict.keys())
+@click.command()
+@click.option('--checkpoint', required=True, type=click.Path(exists=True, dir_okay=False),
+              help='Checkpoint (.pth) to convert.')
+@click.option('--output', required=True, type=click.Path(dir_okay=False), help='Where to save the new checkpoint.')
+@click.option('--model_name', default='smp_unet', show_default=True, help='Registered architecture name.')
+@click.option('--encoder_name', default='resnet18', show_default=True, help='Encoder used by the checkpoint.')
+@click.option('--classes', default=3, show_default=True, help='Number of classes of the new model.')
+@click.option('--lr', default=1e-4, show_default=True, help='Learning rate for the new optimiser.')
+@click.option('--restart_period', default=100, show_default=True,
+              help='CosineAnnealingWarmRestarts restart period for the new scheduler.')
+@click.option('--epoch', type=int, default=None,
+              help='Epoch number to store in the new checkpoint (default: the one in the old checkpoint).')
+def main(checkpoint, output, model_name, encoder_name, classes, lr, restart_period, epoch):
+    import torch
+    from gelgenie.segmentation.networks import model_configure
+    from gelgenie.segmentation.training.training_setup import core_setup
 
-# New model = 3 classes instead of 2
-model, _, _ = model_configure(
-    model_name="smp_unet",
-    encoder_name="resnet18",
-    classes=3,
-    in_channels=1   # grayscale
-)
+    saved_dict = torch.load(checkpoint, map_location='cpu')
+    saved_state_dict = saved_dict['network']
+    print('Loaded checkpoint keys:', saved_dict.keys())
 
-# Get its state dict (random init at this point)
-current_state_dict = model.state_dict()
+    model, _, _ = model_configure(model_name=model_name, encoder_name=encoder_name, classes=classes, in_channels=1)
+    current_state_dict = model.state_dict()
 
-#  Load old weights into new model
-try:
-    msg = model.load_state_dict(saved_state_dict, strict=False)
-    # f string type format to check that everything was loaded by going through the lists of the incompatible keys
-    print(f"Loaded with {len(msg.missing_keys)} missing and {len(msg.unexpected_keys)} unexpected keys")
-except Exception as e:
-    print(f"Error loading checkpoint: {e}")
-    raise
+    # only matching layers are passed in: smp models skip mismatched shapes themselves, but plain PyTorch modules
+    # (e.g. the MONAI and DAUNet models) raise on them even with strict=False
+    matching = {k: v for k, v in saved_state_dict.items()
+                if k in current_state_dict and v.shape == current_state_dict[k].shape}
+    msg = model.load_state_dict(matching, strict=False)
 
-# Print matching/missing/unexpected
-print("\n Matching layers loaded:")
-for k, v in saved_state_dict.items():
-    if k in current_state_dict and v.shape == current_state_dict[k].shape:
-        print(f"{k} {v.shape}")
+    print('\nMatching layers loaded:')
+    for k, v in matching.items():
+        print(f'{k} {v.shape}')
 
-print("\n Missing layers (not loaded, randomly initialized):")
-for m in msg.missing_keys:
-    print(f"{m} expected shape {current_state_dict[m].shape}")
+    print('\nLayers not loaded (randomly initialised):')
+    for m in msg.missing_keys:
+        print(f'{m} expected shape {current_state_dict[m].shape}')
 
-print("\n Unexpected layers (in checkpoint but not in model):")
-for u in msg.unexpected_keys:
-    print(u)
+    print('\nLayers in the checkpoint but not used:')
+    for u in sorted(set(saved_state_dict) - set(matching)):
+        print(f'{u} {saved_state_dict[u].shape}')
 
-#  Reinitialize optimizer + scheduler as with gelgenie code
-# We don't load optimizer/scheduler from old checkpoint, since class count changed.
-optimizer, scheduler = core_setup(
-    network=model,
-    lr=1e-4,                       # matching config
-    optimizer_type="adam",
-    scheduler_type="CosineAnnealingWarmRestarts",
-    scheduler_specs={"restart_period": 100}
-)
+    # fresh optimiser and scheduler, built as in GelGenie training
+    optimizer, scheduler = core_setup(network=model, lr=lr, optimizer_type='adam',
+                                      scheduler_type='CosineAnnealingWarmRestarts',
+                                      scheduler_specs={'restart_period': restart_period})
 
-# Build new checkpoint dict
-# Epoch to 579 as before.
-new_checkpoint = {
-    "network": model.state_dict(),
-    "optimizer": optimizer.state_dict(),
-    "scheduler": scheduler.state_dict() if scheduler else None,
-    "epoch": 600
-}
+    new_checkpoint = {
+        'network': model.state_dict(),
+        'optimizer': optimizer.state_dict(),
+        'scheduler': scheduler.state_dict() if scheduler else None,
+        'epoch': epoch if epoch is not None else saved_dict.get('epoch'),
+    }
+    torch.save(new_checkpoint, output)
+    print(f'\nNew checkpoint saved at: {output}')
 
-#  Save checkpoint
-save_path = "/content/drive/MyDrive/my_projects/sharp_band_checpoint_600"
-torch.save(new_checkpoint, save_path)
-print(f"\n New checkpoint saved at: {save_path}")
+
+if __name__ == '__main__':
+    main()

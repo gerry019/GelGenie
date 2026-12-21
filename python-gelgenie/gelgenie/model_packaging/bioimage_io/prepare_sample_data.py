@@ -1,12 +1,17 @@
 # SPDX-FileCopyrightText: The GelGenie Authors
 # SPDX-License-Identifier: Apache-2.0
 
-import imageio
-import numpy as np
-from PIL import Image
+"""
+Creates the test tensors bioimage.io needs (test_input.npy and test_output.npy) by running a model on one sample image.
+
+python prepare_sample_data.py --experiment_dir .../unet_dec_21 --epoch 579 \
+    --input_image .../test_data/input_134.tif --output_folder .../test_data
+"""
+
 import os
-from gelgenie.segmentation.evaluation import model_eval_load
-import torch
+
+import rich_click as click
+
 
 def get_individual_padding(img_array):
     new_vert = 32 * (img_array.shape[0] // 32 + 1)
@@ -18,47 +23,47 @@ def get_individual_padding(img_array):
     right = new_horiz - img_array.shape[1] - left  # Get amount of pixels to pad at right of image
     return (top, bottom), (left, right)
 
-model_selected = 'finetuned'
 
-if model_selected == 'universal':
-    test_in = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/bioimage_io_models/universal_model/test_data/input_134.tif'
-    test_out = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/bioimage_io_models/universal_model/test_data/output_134.png'
-    output_folder = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/bioimage_io_models/universal_model/test_data'
-    exp_folder = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/December 2023/unet_dec_21'
-    epoch = 579
-else:
-    test_in = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/bioimage_io_models/finetuned_model/test_data/input_134.tif'
-    test_out = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/bioimage_io_models/finetuned_model/test_data/output_134.tif'
-    output_folder = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/bioimage_io_models/finetuned_model/test_data'
-    exp_folder = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models/December 2023/unet_dec_21_finetune'
-    epoch = 590
+@click.command()
+@click.option('--experiment_dir', required=True, type=click.Path(exists=True, file_okay=False),
+              help='Model experiment folder.')
+@click.option('--epoch', required=True, type=int, help='Checkpoint epoch to run.')
+@click.option('--input_image', required=True, type=click.Path(exists=True, dir_okay=False),
+              help='Sample gel image (uint8 or uint16).')
+@click.option('--output_folder', required=True, type=click.Path(file_okay=False),
+              help='Where test_input.npy and test_output.npy are saved (normally <bioimage_dir>/test_data).')
+def main(experiment_dir, epoch, input_image, output_folder):
+    import imageio
+    import numpy as np
+    import torch
+    from gelgenie.segmentation.evaluation import model_eval_load
 
-image = imageio.v2.imread(test_in)
+    image = imageio.v2.imread(input_image)
 
-if image.dtype == 'uint8':
-    max_val = 255  # values are 0 - 255
-elif image.dtype == 'uint16':
-    max_val = 65535  # values are 0 - 65535
-else:
-    raise RuntimeError(f'Image type {image.dtype} not recognized, only accepts uint8 or uint16 for now.')
+    if image.dtype == 'uint8':
+        max_val = 255  # values are 0 - 255
+    elif image.dtype == 'uint16':
+        max_val = 65535  # values are 0 - 65535
+    else:
+        raise RuntimeError(f'Image type {image.dtype} not recognized, only accepts uint8 or uint16 for now.')
 
-image = image.astype(np.float32) / max_val # converts image to float32 and normalizes to 0-1
-mask = np.array(Image.open(test_out).convert('L'))
-mask[mask > 0] = 1
+    image = image.astype(np.float32) / max_val  # converts image to float32 and normalizes to 0-1
 
-# pads to a multiple of 32
-vertical, horizontal = get_individual_padding(image)
-image = np.pad(image, pad_width=(vertical, horizontal), mode='constant')
-mask = np.pad(mask, pad_width=(vertical, horizontal), mode='constant')
+    # pads to a multiple of 32
+    vertical, horizontal = get_individual_padding(image)
+    image = np.pad(image, pad_width=(vertical, horizontal), mode='constant')
+    image = np.expand_dims(np.expand_dims(image, axis=0), axis=0)
 
-image = np.expand_dims(np.expand_dims(image, axis=0), axis=0)
-mask = np.expand_dims(mask, axis=0)
+    model = model_eval_load(experiment_dir, epoch)
 
-model = model_eval_load(exp_folder, epoch)
+    with torch.no_grad():
+        model_raw_mask = model(torch.tensor(image))
 
-with torch.no_grad():
-    model_raw_mask = model(torch.tensor(image))
+    # saves files to numpy format
+    os.makedirs(output_folder, exist_ok=True)
+    np.save(os.path.join(output_folder, 'test_input.npy'), image)
+    np.save(os.path.join(output_folder, 'test_output.npy'), model_raw_mask.numpy())
 
-# saves files to numpy format
-np.save(os.path.join(output_folder, 'test_input.npy'), image)
-np.save(os.path.join(output_folder, 'test_output.npy'), model_raw_mask.numpy())
+
+if __name__ == '__main__':
+    main()
