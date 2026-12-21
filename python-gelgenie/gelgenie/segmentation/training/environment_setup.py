@@ -111,7 +111,7 @@ def environment_checks(params):
 
     if params['data']['padding'] is False and int(params['data']['batch_size']) != 1:
         rprint(
-            f'[bold magenta]Image padding normalisation switched off but batch_size set to {params["batch_size"]}, now set to 1[/bold magenta]')
+            f'[bold magenta]Image padding normalisation switched off but batch_size set to {params["data"]["batch_size"]}, now set to 1[/bold magenta]')
         params['data']['batch_size'] = 1
 
     if (params['model']['model_name'] == 'UNetPlusPlus' or params['model']['model_name'] == 'UNet') and \
