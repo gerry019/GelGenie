@@ -9,7 +9,6 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from gelgenie.segmentation.helper_functions.dice_score import multiclass_dice_coeff
 from gelgenie.segmentation.helper_functions.training_logs import load_training_logs, select_epoch
 from gelgenie.segmentation.helper_functions.validation_dice import validation_dice_scores
 
@@ -77,6 +76,16 @@ def test_unknown_epoch_option_raises(tmp_path):
         select_epoch(folder, 'latest')
 
 
+def old_log_dice(pred, true, eps=1e-6):
+    """The 'Dice Score' of older training logs, written out by hand: per image and class (2|A∩B| + eps) /
+    (|A| + |B| + eps), averaged over images, then over classes."""
+    per_class = []
+    for c in range(pred.shape[1]):
+        per_image = [(2 * (p[c] * t[c]).sum() + eps) / (p[c].sum() + t[c].sum() + eps) for p, t in zip(pred, true)]
+        per_class.append(np.mean([v.item() for v in per_image]))
+    return np.mean(per_class)
+
+
 def test_validation_dice_matches_the_older_training_metric():
     """'Mean Band-Well Dice Score' must equal the old 'Dice Score', so old and new log rows can be compared."""
     generator = torch.Generator().manual_seed(0)
@@ -89,9 +98,9 @@ def test_validation_dice_matches_the_older_training_metric():
     pred = F.one_hot(logits.argmax(1), 3).permute(0, 3, 1, 2).float()
     true = F.one_hot(masks, 3).permute(0, 3, 1, 2).float()
     assert scores['Mean Band-Well Dice Score'].item() == pytest.approx(
-        multiclass_dice_coeff(pred[:, 1:], true[:, 1:]).item(), abs=1e-6)
+        old_log_dice(pred[:, 1:], true[:, 1:]), abs=1e-6)
     assert scores['Band Dice Score'].item() == pytest.approx(
-        multiclass_dice_coeff(pred[:, 1:2], true[:, 1:2]).item(), abs=1e-6)
+        old_log_dice(pred[:, 1:2], true[:, 1:2]), abs=1e-6)
     merged_pred, merged_true = (logits.argmax(1) > 0).float(), (masks > 0).float()
     expected = np.mean([(2 * (p * t).sum() / (p.sum() + t.sum())).item() for p, t in zip(merged_pred, merged_true)])
     assert scores['Merged Foreground Dice Score'].item() == pytest.approx(expected, abs=1e-5)
@@ -104,3 +113,11 @@ def test_two_class_dice_scores_are_all_the_band_dice():
     assert 'Well Dice Score' not in scores
     assert scores['Mean Band-Well Dice Score'] == pytest.approx(scores['Band Dice Score'].item())
     assert scores['Merged Foreground Dice Score'] == pytest.approx(scores['Band Dice Score'].item())
+
+
+def test_well_only_dice_scores_are_named_after_wells():
+    logits = torch.randn(2, 2, 8, 8, generator=torch.Generator().manual_seed(3))
+    masks = torch.randint(0, 2, (2, 8, 8), generator=torch.Generator().manual_seed(4))
+    scores = validation_dice_scores(logits, masks, segments=['well'])
+    assert 'Band Dice Score' not in scores
+    assert scores['Mean Band-Well Dice Score'] == pytest.approx(scores['Well Dice Score'].item())

@@ -38,12 +38,12 @@ from .devices import select_device
 from .training_setup import core_setup
 from ..data_handling import prep_train_val_dataloaders
 from ..helper_functions.depth_based_loss import unet_weight_map
-from ..helper_functions.dice_score import dice_loss
 from ..helper_functions.display_functions import plot_stats, visualise_segmentation
 from ..helper_functions.general_functions import create_dir_if_empty, create_summary_table
 from ..helper_functions.training_logs import (MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE, class_dice_name,
                                               current_metric_name, load_training_logs)
-from ..helper_functions.validation_dice import as_one_hot, validation_dice_scores
+from ..helper_functions.segments import SHARED_LABELS, complete_model_config, to_shared_labels
+from ..helper_functions.validation_dice import as_one_hot, dice_loss, validation_dice_scores
 from ..networks import model_configure
 
 wandb_available = importlib.util.find_spec('wandb') is not None
@@ -93,6 +93,11 @@ class TrainingHandler:
         :param data_parameters: [data] config section: image and mask folders, batch size, padding, augmentations
         :param model_parameters: [model] config section: architecture name, number of classes and its options
         """
+        # What the model segments ('segments') and its number of output channels ('classes') are filled in from each
+        # other and checked, so both are saved with the run (see helper_functions.segments).
+        model_parameters = complete_model_config(model_parameters)
+        self.segments = model_parameters['segments']
+
         # Keep a copy of the settings exactly as given (later steps add to the dictionaries).  It is saved to the
         # experiment folder at the end, so every session can be traced back to its config.
         run_config = copy.deepcopy({'experiment_name': experiment_name, 'base_dir': base_dir,
@@ -147,7 +152,7 @@ class TrainingHandler:
 
         # 6. Data.  val_loader is None when no validation set is given (dir_val_img = []), so check that nothing
         #    configured above depends on validation scores.
-        data_parameters['num_classes'] = model_parameters['classes']  # masks are checked against the class count
+        data_parameters['segments'] = self.segments  # masks are converted to the model's labels
         self.train_loader, self.val_loader, self.train_image_count, self.val_image_count = prep_train_val_dataloaders(
             **data_parameters)
         if self.val_loader is None and type(self.scheduler).__name__ == 'ReduceLROnPlateau':
@@ -331,12 +336,13 @@ class TrainingHandler:
 
     def save_checkpoint(self, name):
         """
-        Saves model, optimizer and scheduler weights, plus the epoch, stage and wandb run id.
+        Saves model, optimizer and scheduler weights, plus the epoch, stage, wandb run id and segments.
         :param name: Filename for checkpoint
         :return: None
         """
         full_state_dict = {'network': self.net.state_dict(), 'optimizer': self.optimizer.state_dict(),
-                           'epoch': self.current_epoch, 'stage': self.stage, 'wandb_id': self.wandb_id}
+                           'epoch': self.current_epoch, 'stage': self.stage, 'wandb_id': self.wandb_id,
+                           'segments': self.segments}
         if self.scheduler:
             full_state_dict['scheduler'] = self.scheduler.state_dict()
         self.device.save(full_state_dict, join(self.checkpoints_folder, name))
@@ -369,8 +375,7 @@ class TrainingHandler:
         full_losses = []
         for lossfn, loss_weight in zip(self.loss_definition, self.loss_function_weighting):
             if lossfn == 'dice':
-                loss = dice_loss(F.softmax(masks_pred, dim=1).float(),
-                                 as_one_hot(true_masks, self.net.n_classes), multiclass=True)
+                loss = dice_loss(F.softmax(masks_pred, dim=1).float(), as_one_hot(true_masks, self.net.n_classes))
                 epoch_metrics['Dice Loss'] += loss.detach()
             elif lossfn == 'crossentropy':
                 loss = self.crossentropy_loss_fn(masks_pred, true_masks)
@@ -438,7 +443,7 @@ class TrainingHandler:
                 self.device.sync()
 
                 epoch_metrics['Validation Loss'] += self.loss_calculation(masks_pred, true_masks, defaultdict(float))
-                scores = validation_dice_scores(masks_pred, true_masks)
+                scores = validation_dice_scores(masks_pred, true_masks, self.segments)
                 for name, value in scores.items():
                     epoch_metrics[name] += value
 
@@ -452,12 +457,16 @@ class TrainingHandler:
 
     def _save_validation_sample(self, images, masks_pred, true_masks, scores, epoch, image_name):
         """Saves a figure of the first image of a validation batch and returns its arrays (for wandb)."""
-        n_classes = self.net.n_classes
         shown = {name.replace(' Score', ''): float(value) for name, value in scores.items()
-                 if name != MERGED_FOREGROUND_DICE or n_classes > 2}
+                 if name != MERGED_FOREGROUND_DICE or len(self.segments) > 1}
+        # shown in the shared labels (band = 1, well = 2), so a well-only model's wells get the well colour
+        shown_classes = max(SHARED_LABELS[name] for name in self.segments) + 1
+        pred_labels = to_shared_labels(masks_pred[:1].argmax(dim=1).cpu().numpy(), self.segments)
+        true_labels = to_shared_labels(true_masks[:1].cpu().numpy(), self.segments)
         try:
             image_array, threshold_mask_array, combi_mask_array, mask_true_array = visualise_segmentation(
-                images[0].squeeze(), as_one_hot(masks_pred[:1], n_classes)[0], as_one_hot(true_masks[:1], n_classes)[0],
+                images[0].squeeze(), as_one_hot(torch.from_numpy(pred_labels).long(), shown_classes)[0],
+                as_one_hot(torch.from_numpy(true_labels).long(), shown_classes)[0],
                 epoch, dice_score=shown, optional_name=image_name, segmentation_path=self.example_output_folder)
         except Exception as error:  # a failed figure should never stop training
             rprint(f'[red]Validation sample figure for {image_name} failed: {error}[/red]')
@@ -482,7 +491,7 @@ class TrainingHandler:
             plots = [['Training Loss'], ['Learning Rate']]
         else:
             dice = [MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE] + \
-                   [class_dice_name(c) for c in range(1, self.net.n_classes)]
+                   [class_dice_name(name) for name in self.segments]
             plots = [['Training Loss', 'Validation Loss'], dice, ['Learning Rate']]
         return plots + [['Dice Loss', 'Cross-Entropy Loss']]  # skipped if a loss is not used
 

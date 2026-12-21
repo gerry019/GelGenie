@@ -5,21 +5,32 @@
 
 import numpy as np
 import pytest
+import tifffile
+import toml
 import torch
 import torch.nn.functional as F
 
 from conftest import synthetic_mask
-from gelgenie.segmentation.helper_functions.dice_score import dice_loss
+from gelgenie.segmentation.evaluation.predict import unpad_slices
+from gelgenie.segmentation.helper_functions.validation_dice import dice_loss
 from gelgenie.segmentation.training import environment_setup as es
 
 
 def test_dice_loss_is_zero_for_a_perfect_prediction():
     mask = torch.from_numpy(synthetic_mask().astype(np.int64))[None]
     one_hot = F.one_hot(mask, 3).permute(0, 3, 1, 2).float()
-    assert dice_loss(one_hot, one_hot, multiclass=True).item() == pytest.approx(0.0, abs=1e-5)
+    assert dice_loss(one_hot, one_hot).item() == pytest.approx(0.0, abs=1e-5)
 
 
-def make_trainer(image_dir, mask_dir, num_classes, base_dir, device='cpu', **training):
+def test_dice_loss_hand_calculated_value():
+    # one 2x2 image, 2 classes.  Class 0: prediction 1 pixel, truth 2 pixels, overlap 1 -> Dice 2/3.
+    # Class 1: prediction 3 pixels, truth 2 pixels, overlap 2 -> Dice 4/5.  Loss = 1 - mean = 1 - 11/15.
+    true = torch.tensor([[[[1., 1.], [0., 0.]], [[0., 0.], [1., 1.]]]])
+    pred = torch.tensor([[[[1., 0.], [0., 0.]], [[0., 1.], [1., 1.]]]])
+    assert dice_loss(pred, true).item() == pytest.approx(1 - 11 / 15, abs=1e-5)
+
+
+def make_trainer(image_dir, mask_dir, num_classes, base_dir, device='cpu', segments=None, **training):
     from gelgenie.segmentation.training.core_training import TrainingHandler
     config = {'experiment_name': 'run', 'base_dir': str(base_dir),
               'processing': {'base_hardware': 'PC', 'device': device},
@@ -27,6 +38,8 @@ def make_trainer(image_dir, mask_dir, num_classes, base_dir, device='cpu', **tra
                        'dir_val_img': str(image_dir), 'dir_val_mask': str(mask_dir), 'num_workers': 0},
               'model': {'model_name': 'dummy', 'classes': num_classes},
               'training': {'epochs': 1, 'wandb_track': False, **training}}
+    if segments:
+        config['model'] = {'model_name': 'dummy', 'segments': segments}
     params = es.apply_defaults(config)
     es.environment_checks(params)
     return TrainingHandler(experiment_name=params['experiment_name'], base_dir=params['base_dir'],
@@ -103,6 +116,23 @@ def test_training_records_new_metric_names_and_stage(make_gel_set, tmp_path):
         assert column in log, column
     assert log['Stage'].tolist() == [0]
     assert (tmp_path / 'runs' / 'run' / 'config.toml').exists()
+
+
+@pytest.mark.slow
+def test_well_only_model_trains_on_band_and_well_masks(make_gel_set, tmp_path):
+    import pandas as pd
+    image_dir, mask_dir, _ = make_gel_set(num_classes=3)
+    trainer = make_trainer(image_dir, mask_dir, None, tmp_path / 'runs', segments=['well'])
+    assert trainer.net.n_classes == 2
+    sample = trainer.train_loader.dataset[0]
+    on_disk = tifffile.imread(sorted(mask_dir.glob('*.tif'))[0])
+    assert (sample['mask'].numpy()[unpad_slices(sample)] == (on_disk == 2)).all()  # wells are 1, bands background
+    trainer.full_training()
+    run = tmp_path / 'runs' / 'run'
+    log = pd.read_csv(run / 'training_logs' / 'training_stats.csv')
+    assert 'Well Dice Score' in log and 'Band Dice Score' not in log
+    assert toml.load(run / 'config.toml')['model']['segments'] == ['well']
+    assert torch.load(run / 'checkpoints' / 'checkpoint_epoch_1.pth')['segments'] == ['well']
 
 
 @pytest.mark.slow
