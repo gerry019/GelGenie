@@ -88,7 +88,49 @@ Full usage of the training system can be evaluated from the `routine_training.py
 Training then proceeds as when resuming a run (see above), so a different `lr` or `restart_period` can be set in the config, as was done for the hyperparameter sweep.
 
 ## Evaluating a Model
-During training, the model will be tested on the validation set several times.  However, to run ad-hoc inference on a pre-trained model you can use the evaluation functions directly in a separate script (or the CLI function - see below).  An example of how to use these functions is as follows:
+
+### Quick start: one model, one gel
+
+The simplest way to segment a gel is the `quick_seg` command:
+
+```bash
+quick_seg -me path/to/model_folder best -i path/to/gel.png -o path/to/output
+```
+
+- `path/to/model_folder` is a trained model's experiment folder (it holds `config.toml` and `checkpoints/`).
+- `best` picks the checkpoint with the best validation Dice.  A checkpoint number such as `590` also works.
+- `-i` takes a single image or a folder of images.
+
+This writes one figure, `path/to/output/figures/<folder>/<gel>.png`, showing the gel with the model's bands (and wells, for a model that segments them).  Useful extra options:
+
+- `--model_outputs`: also save the model's label map and confidence maps (see below).
+- `--mask_folder path/to/masks`: score the model against ground-truth masks (same file names as the images).
+- `--device mps` (Apple Silicon) or `--device cuda`: run on the GPU.
+- `--invert all`: for gels with dark bands on a light background.
+
+`quick_seg --help` lists every option.  The same command can compare several models (repeat `-me`) on whole test sets (`--data_root`, `--test_set`) in a named run folder (`--run_name`).
+
+### Output folder
+
+| Path | Contents |
+|---|---|
+| `figures/<dataset>/<gel>.png` | Every model's result on the gel, side by side.  With masks: the ground truth and an error map for each model |
+| `per_model/<model>/<dataset>/<gel>/` | Only with `--model_outputs`: everything one model made for one gel (listed below) |
+| `metrics/band/`, `metrics/well/`, `metrics/mean_band_well/`, `metrics/merged_foreground/` | With masks: per-gel metrics, mean ± SD and means per dataset, one folder per metric group |
+| `comparison_table.md` | With masks: every metric group side by side |
+| `run_info.toml` | With `--run_name`: the settings, models and gels of the run |
+
+A model is only scored on the classes it segments (a band-only model gets `metrics/band/` only).  `mean_band_well` averages the band and well values, and `merged_foreground` treats bands and wells as one class.
+
+Each `per_model/<model>/<dataset>/<gel>/` folder holds:
+- `<gel>_raw_mask.tif`: the predicted label map (0 background, 1 band, 2 well), the input of the post-segmentation pipelines below
+- `<gel>_map_only.png`: bands and wells in colour on a transparent background, to lay over the gel
+- `<gel>_confidence_map.tif`: the per-pixel confidence (highest class probability)
+- `<gel>_confidence_viridis.png` and `<gel>_confidence_overlay.png`: the confidence map on its own, and each band or well coloured by its mean confidence
+
+### From a Python script
+
+During training, the model will be tested on the validation set several times.  However, to run ad-hoc inference on a pre-trained model you can use the evaluation functions directly in a separate script (or the CLI function above).  An example of how to use these functions is as follows:
 
 ```python
 from os.path import join
@@ -121,19 +163,14 @@ create_dir_if_empty(output_folder)
 
 if run_quant_analysis: # runs evaluation and generates metrics
     segment_and_quantitate(models, list(experiment_names), input_folder, mask_folder, output_folder,
-                           multi_augment=multi_augment, run_classical_techniques=classical_analysis)
+                           multi_augment=multi_augment, run_classical_techniques=classical_analysis,
+                           model_outputs=True)
 else: # just runs model inference
     segment_and_plot(models, list(experiment_names), input_folder, output_folder, multi_augment=multi_augment,
-                     run_classical_techniques=classical_analysis)
+                     run_classical_techniques=classical_analysis, model_outputs=True)
 ```
 
-**Thesis development version:** the same functions (and `quick_seg`) support both two-class and three-class models. For three-class models, predicted wells are shown alongside bands in the output visualisations, and a well Dice score is reported when ground-truth masks are supplied. In addition to the original outputs, each model's output folder now also contains, for every image:
-- `_raw_mask.tif`: the predicted segmentation mask (used as input to the post-segmentation pipelines)
-- `_confidence_map.tif`: the per-pixel prediction confidence
-- `_confidence_viridis.png` and `_confidence_overlay.png`: visualisations of the confidence map, on its own and overlaid on the gel
-- `_annotated.png`: the segmentation result annotated with its evaluation metrics (when quantitative analysis is run)
-
-Additional preprocessing options are available through the `minmax_norm`, `percentile_norm` and `invert_images` arguments.
+The outputs are as described above (`model_outputs=True` is the `--model_outputs` flag).  Both functions support band-only, well-only and band + well models.  Additional preprocessing options are available through the `minmax_norm`, `percentile_norm` and `invert_images` arguments.  For new comparison scripts, the building blocks in `gelgenie/segmentation/evaluation/` (`models.py`, `test_sets.py`, `core_functions.evaluate`) are simpler to combine; `gelgenie/scripts/gertrude_thesis_regen_results.py` is an example.
 
 ## Post-Segmentation Analysis (Thesis Development Version)
 
@@ -149,6 +186,8 @@ python quantitative_analysis_well_guided.py --masks_folder path/to/masks --outpu
 python quantitative_analysis_well_independent.py --input_folder path/to/masks --output_folder path/to/results
 ```
 
+`quick_seg --model_outputs` saves each gel's masks in its own folder, so point the pipelines at `per_model/<model>/<dataset>/` and add `--mask_pattern "*/*_raw_mask.tif"`.
+
 Confidence maps are used automatically when available, provided their filenames match the masks with `_raw_mask.tif` replaced by `_confidence_map.tif`. Area and confidence filtering are applied by default and can be disabled with `--no_area_filter` and `--no_confidence_filter`. A different mask filename pattern can be supplied with `--mask_pattern`, although confidence maps are then not detected automatically.
 
 By default, the lane with the most bands is proposed as the ladder and the user is prompted to confirm it and enter the ladder sizes. Prompts can be disabled with `--non_interactive`, in which case the ladder sizes must be supplied with `--ladder_sizes` (e.g. `--ladder_sizes "1000,750,500,250"`).
@@ -159,7 +198,7 @@ Each successfully analysed gel produces a visualisation, a text report and a mig
 These commands can be run from anywhere using a command line terminal.  They directly call the python functions in the `gelgenie` package and are automatically updated with the latest version of the code if installed using the instructions above.
 
 - `gelseg_train`: Main function for training a segmentation model.  Full options and parameters available by running `gelseg_train --help`.
-- `quick_seg`: Quick segmentation of a single image or a folder of images using pre-trained model(s).  Full options and parameters available by running `quick_seg --help`.
+- `quick_seg`: Quick segmentation of a single image or a folder of images using pre-trained model(s), with optional scoring against ground-truth masks.  See [Quick start](#quick-start-one-model-one-gel) for the simplest use; full options are listed by `quick_seg --help`.
     - **Thesis development version:** the `--map_colour` option has been replaced by `--band_colour` and `--well_colour`, so bands and wells can be coloured separately.
 - `export_model`: Main function for converting a PyTorch model checkpoint into either an onnx or torchscript format model for use by the GelGenie QuPath extension.  Full options and parameters available by running `export_model --help`.
     - **Thesis development version:** ONNX export requires additional packages, which can be installed using `pip install -e ".[onnx]"`.

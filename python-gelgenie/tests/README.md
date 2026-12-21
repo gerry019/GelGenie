@@ -13,11 +13,11 @@ That's all you normally need (about 30 s). The ONNX tests skip unless the `onnx`
 | File | Covers |
 |---|---|
 | `test_package_safety.py` | Static (never imports) check that no package module changes files when imported; `legacy/` is not installed; console scripts exist |
-| `test_configs.py` | Shipped configs, defaults, and the CLI > config file > defaults priority order |
+| `test_configs.py` | Shipped configs, defaults, the CLI > config file > defaults priority order, and `segments` / `classes` |
 | `test_models.py` | Every registered architecture builds and runs; `model_eval_load` (fixed and `best` epoch, resumed logs); TorchScript and ONNX exports match PyTorch |
-| `test_data.py` | Image loading (8/16-bit, RGB(A)), normalisation, inversion, padding round trips, mask checks, folder pairing, augmentations, train/val split |
-| `test_evaluation.py` | Dice maths, `segment_and_quantitate` / `segment_and_plot` with a perfect stand-in model, classical baselines, map colours, test-time augmentation, the `quick_seg` CLI |
-| `test_training.py` | Losses, one-epoch CPU runs, running without wandb, resuming and fine-tuning stages, device choice (MPS, a stand-in TPU) |
+| `test_data.py` | Image loading (8/16-bit, RGB(A)), normalisation, inversion, padding round trips, mask checks, masks converted to each model's labels (band-only, well-only), folder pairing, augmentations, train/val split |
+| `test_evaluation.py` | Metrics and their empty-mask rules, which metric groups each model gets (band-only, well-only, band + well), `evaluate` / `segment` output layout (per-gel model outputs, off by default), `segment_and_quantitate` / `segment_and_plot`, classical baselines, map colours, test-time augmentation, test-set selection, run folders, the `quick_seg` CLI (incl. several models on a data root) |
+| `test_training.py` | Losses, one-epoch CPU runs, a well-only model, running without wandb, resuming and fine-tuning stages, device choice (MPS, a stand-in TPU) |
 | `test_training_logs.py` | Reading old and new training logs, the `best` / `best_all_stages` / `best_from_<N>` epoch rules, validation Dice |
 | `test_real_model.py` | A real trained model on real labelled gels (skipped unless configured, see below) |
 
@@ -41,7 +41,7 @@ unless you point it at them:
 pytest tests/test_real_model.py --model-dir /path/to/experiment_folder --data-dir /path/to/matthew_gels
 ```
 
-The data folder must contain `test_images/` and `test_masks/`. The band Dice must reach 0.8 (change with
+The data folder must contain `test_images/` and `test_masks/`. The mean band Dice (`metrics/band/summary.csv`) must reach 0.8 (change with
 `--min-dice`). The 3-class C2026 model scores 0.859 on the 8 `matthew_gels` test gels.
 
 ## To do: GitHub runners

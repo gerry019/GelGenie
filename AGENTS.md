@@ -50,10 +50,20 @@ Package root is `python-gelgenie/gelgenie/`, split into:
     helpers, and a large
     `config_files/` tree of TOML configs (`defaults/`, and `specific_models/` with `nat_comms_2025_configs/` and
     the new `three_class_2027/`).
-  - `evaluation/` — inference/eval (`core_functions.py`), the standalone lane pipelines
-    (`quantitative_analysis_well_guided.py`, `quantitative_analysis_well_independent.py`), and the
-    `quick_seg` CLI.
-  - `helper_functions/`, `checkpoint_handling/` (2→3-class transfer-learning scripts).
+  - `evaluation/` — the evaluation library and the `quick_seg` CLI (`__init__.py`). `core_functions.py` has the
+    pipelines: `evaluate()` (scores, figures, tables) and `segment()` (no masks). The older
+    `segment_and_quantitate` / `segment_and_plot` interface is kept for the paper scripts. Each model's label and
+    confidence maps are only saved with `model_outputs=True` (`quick_seg --model_outputs`), one folder per gel:
+    `per_model/<model>/<dataset>/<gel>/`. The simplest `quick_seg` use is in the README (Quick start). The building blocks are
+    `models.py` (`Method`, `load_model`, classical and precomputed methods), `test_sets.py` (`GelSet`,
+    `select_gel_sets`, presets such as `main`), `predict.py`, `figures.py` (overlays, error maps), `tables.py`
+    (per-image, mean ± SD and per-dataset tables) and `run_folder.py` (named runs, `run_info.toml`). New comparison
+    scripts should be thin wrappers over these (see `gelgenie/scripts/gertrude_thesis_regen_results.py`). The
+    standalone lane pipelines (`quantitative_analysis_well_guided.py`, `quantitative_analysis_well_independent.py`)
+    also live here.
+  - `helper_functions/`: `segments.py` (what a model segments, see below), `segmentation_metrics.py` (evaluation
+    metrics), `validation_dice.py` (training Dice loss and validation Dice), `training_logs.py` (logs, `best` epochs).
+  - `checkpoint_handling/` (2→3-class transfer-learning scripts).
 - **`model_packaging/`** — `export_model` CLI (TorchScript/ONNX for QuPath) and `bioimage_io/`
   (BioImage.IO/DeepImageJ packaging + ImageJ macros). Export is due a review alongside the QuPath side.
 - **`legacy/`** — reference-only code, **excluded from the installed package** (`pyproject.toml`) and not
@@ -175,6 +185,18 @@ root **`catalog.json`**, which QuPath's Extension Manager reads to install/updat
 Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Gertrude threaded a `num_classes`
 parameter through both components (models default to 2 for backward compatibility).
 
+- **Python — `segments`:** a model's `[model]` config may say what its output channels after the background are:
+  `segments = ["band"]`, `["well"]` or `["band", "well"]` (`helper_functions/segments.py`). Old configs only give
+  `classes`, read as 2 → `["band"]` and 3 → `["band", "well"]`. Masks on disk always use the shared labels above.
+  The dataset converts them to the model's labels (for a well-only model, wells become 1 and bands background), and
+  evaluation converts predictions back. `segments` is saved in `config.toml`, in checkpoints and in
+  `<export>_info.json` next to exported models (the QuPath side does not read it yet).
+- **Python — evaluation metrics:** a model is scored only on the classes it segments, in separate groups: `band`,
+  `well`, and for band + well models `mean_band_well` (the mean of the two class values) and `merged_foreground`
+  (bands and wells as one class). Dice, recall and Hausdorff distances are NaN when the ground truth lacks the class,
+  and precision is NaN without predictions. Means skip NaN and report n. Thesis "Foreground" Dice = Mean Band-Well
+  Dice; thesis Foreground precision/recall = Merged Foreground. Training validation keeps its own eps convention
+  (an empty class scores 1), so old logs stay comparable.
 - **Python:** dataloaders, augmentations, training metrics (per-class Dice), visualisation, and the
   lane pipelines (`quantitative_analysis_well_*.py`) support 3 classes.
 - **Java — works:** the **DJL/TorchScript** inference path splits the output into separate
@@ -215,9 +237,9 @@ parameter through both components (models default to 2 for backward compatibilit
 - `segmentation/evaluation/quantitative_analysis_well_*.py`: prompt with `input()` for the ladder lane and
   sizes unless `--non_interactive` is passed; the two scripts duplicate most of their code. The well-guided
   one clusters **one well per lane**; the well-independent one uses DBSCAN on band x-centroids.
-- `segmentation/checkpoint_handling/*.py`: hardcoded Colab `sys.path`/paths.
-- `segmentation/evaluation/core_functions.py` `segment_and_plot`: hardcodes band/well colours,
-  ignoring the passed arguments.
+- Regenerating the paper's evaluation runs (`figures_and_plots/nat_comms_2025_figures/*_eval.py`) now writes the new
+  output layout (`metrics/<group>/...`). The plotting scripts that read the old per-metric CSVs
+  (`metrics/<metric>.csv`) still work on the old run folders, but not on new ones.
 
 **Java**
 - `GelGenie.java:53`: leftover `System.err.println("GelGenie.installExtension HIT")` debug print.
