@@ -30,13 +30,13 @@ def test_dice_loss_hand_calculated_value():
     assert dice_loss(pred, true).item() == pytest.approx(1 - 11 / 15, abs=1e-5)
 
 
-def make_trainer(image_dir, mask_dir, num_classes, base_dir, device='cpu', segments=None, **training):
+def make_trainer(image_dir, mask_dir, num_classes, base_dir, device='cpu', segments=None, model=None, **training):
     from gelgenie.segmentation.training.core_training import TrainingHandler
     config = {'experiment_name': 'run', 'base_dir': str(base_dir),
               'processing': {'base_hardware': 'PC', 'device': device},
               'data': {'dir_train_img': str(image_dir), 'dir_train_mask': str(mask_dir),
                        'dir_val_img': str(image_dir), 'dir_val_mask': str(mask_dir), 'num_workers': 0},
-              'model': {'model_name': 'dummy', 'classes': num_classes},
+              'model': {'model_name': 'dummy', 'classes': num_classes, **(model or {})},
               'training': {'epochs': 1, 'wandb_track': False, **training}}
     if segments:
         config['model'] = {'model_name': 'dummy', 'segments': segments}

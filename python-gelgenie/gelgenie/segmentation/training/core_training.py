@@ -284,6 +284,8 @@ class TrainingHandler:
 
         if self.reset_optimizer:
             rprint('Resetting the optimizer: its saved state is not loaded.')
+        elif 'optimizer' not in saved_dict:  # e.g. from two_three_class_model_converter.py
+            rprint('The checkpoint has no optimizer state: starting with a new optimizer.')
         else:
             try:
                 self.optimizer.load_state_dict(saved_dict['optimizer'])
@@ -291,7 +293,10 @@ class TrainingHandler:
                 rprint(f'[bold yellow]Optimizer state not loaded: {e}[/bold yellow]')
 
         if self.scheduler:
-            self._load_scheduler(saved_dict.get('scheduler'))
+            if saved_dict.get('scheduler'):
+                self._load_scheduler(saved_dict['scheduler'])
+            else:
+                rprint('The checkpoint has no scheduler state: starting with a new scheduler.')
         else:  # without a scheduler the learning rate is constant: the config's value
             for param_group in self.optimizer.param_groups:
                 param_group['lr'] = self.config_lr
