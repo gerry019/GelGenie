@@ -245,10 +245,21 @@ class ImageMaskDataset(ImageDataset):
             image = imageio.v2.imread(file)  # TODO: does this need updating?
             max_dimension = max(max_dimension, image.shape[0], image.shape[1])
             unique, counts = np.unique(image, return_counts=True)
+            if unique.min() < 0 or unique.max() >= self.num_classes:
+                raise RuntimeError(f'Mask data does not match expected format. Found values {unique.tolist()} in '
+                                   f'{file}, but only 0-{self.num_classes - 1} are allowed for {self.num_classes} classes.')
             class_counts[0, unique] += counts
 
         max_dimension = 32 * (max_dimension // 32 + 1)  # to be divisible by 32 as required by smp-UNet/ UNet++
-        class_weighting = np.sum(class_counts) / (class_counts.shape[1] * class_counts) # calculates class weighting
+        # weight = total pixels / (classes * class pixels).  A class with no pixels in the dataset gets a weight of 0
+        # instead of infinity: it never appears in a target mask, so its weight has nothing to scale.
+        present = class_counts > 0
+        class_weighting = np.zeros(class_counts.shape, dtype=np.float64)
+        class_weighting[present] = np.sum(class_counts) / (class_counts.shape[1] * class_counts[present])
+        if not present.all():
+            missing = [name for name, p in zip(['background', 'bands', 'wells'], present[0]) if not p]
+            rprint(f'[bold yellow]No pixels of class(es) {missing} found in {self.masks_dirs}: '
+                   f'their loss weight is set to 0.[/bold yellow]')
 
         if self.padding:
             rprint(f'[bold blue]Padding images to {max_dimension}x{max_dimension}[/bold blue]')
