@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
+"""
+Reading training logs (training_logs/training_stats*.csv) and choosing which checkpoint epoch to use.
+
+A training folder can hold several log files: one per training session (the first run, each resume and each
+fine-tuning round).  Every row is one epoch.  Since late 2026 each row also has a 'Stage' column: 0 for the first
+training run and 1, 2, ... for each fine-tuning round, so the epochs of a fine-tuned model can be told apart from
+those of the model it started from.  Older logs have no 'Stage' column and are read as stage 0.
+"""
+
+import glob
+import os
+import re
+from os.path import join
+
+import pandas as pd
+
+MEAN_BAND_WELL_DICE = 'Mean Band-Well Dice Score'  # picks the best epoch
+MERGED_FOREGROUND_DICE = 'Merged Foreground Dice Score'
+CLASS_DICE_NAMES = {1: 'Band Dice Score', 2: 'Well Dice Score'}  # other classes: 'Class <index> Dice Score'
+
+# column names used in logs written before late 2026, and what they are called now
+LEGACY_COLUMNS = {
+    'Dice Score': MEAN_BAND_WELL_DICE,  # was the mean of the per-class foreground Dice, i.e. Mean Band-Well Dice
+    'Class 1 (Bands) Validation Dice score': CLASS_DICE_NAMES[1],
+    'Class 2 (Wells) Validation Dice score': CLASS_DICE_NAMES[2],
+}
+# legacy columns that only duplicated another one
+LEGACY_DUPLICATES = ['Foreground Validation Dice score mean']  # 0.5 * (band + well): the same as 'Dice Score'
+
+
+def class_dice_name(class_index):
+    return CLASS_DICE_NAMES.get(class_index, f'Class {class_index} Dice Score')
+
+
+def current_metric_name(name):
+    """Translates a metric name from an older log or config (e.g. 'Dice Score') to the current one."""
+    return LEGACY_COLUMNS.get(name, name)
+
+
+def _session_order(path):
+    """
+    Sort key putting log files in the order they were written: the first run's training_stats.csv first, then
+    the later sessions by the timestamp at the end of their name.
+    """
+    name = os.path.basename(path)
+    timestamp = re.search(r'(\d{8}_\d{6})\.csv$', name)
+    return (name != 'training_stats.csv', timestamp.group(1) if timestamp else '', name)
+
+
+def load_training_logs(exp_folder):
+    """
+    Reads every training log of an experiment into one table, one row per epoch, in training order.
+    Older column names are translated to the current ones.  If an epoch was logged more than once (training was
+    resumed from an earlier checkpoint), the latest entry is kept.
+    :param exp_folder: Experiment folder (containing training_logs/)
+    :return: pandas DataFrame with an 'Epoch' and a 'Stage' column
+    """
+    files = sorted(glob.glob(join(exp_folder, 'training_logs', 'training_stats*.csv')), key=_session_order)
+    if not files:
+        raise FileNotFoundError(f'No training logs (training_logs/training_stats*.csv) found in {exp_folder}')
+    tables = []
+    for f in files:
+        table = pd.read_csv(f).drop(columns=LEGACY_DUPLICATES, errors='ignore').rename(columns=LEGACY_COLUMNS)
+        if 'Stage' not in table:
+            table['Stage'] = 0
+        tables.append(table)
+    logs = pd.concat(tables, ignore_index=True)
+    return logs.drop_duplicates('Epoch', keep='last').sort_values('Epoch').reset_index(drop=True)
+
+
+def saved_checkpoint_epochs(exp_folder):
+    """Epoch numbers with a checkpoint_epoch_<N>.pth file in the experiment's checkpoints folder."""
+    epochs = set()
+    for f in os.listdir(join(exp_folder, 'checkpoints')):
+        match = re.fullmatch(r'checkpoint_epoch_(\d+)\.pth', f)
+        if match:
+            epochs.add(int(match.group(1)))
+    return epochs
+
+
+EPOCH_SPEC_HELP = ("an epoch number, 'best' (highest validation Mean Band-Well Dice among saved checkpoints), "
+                   "'best_last_stage' (the same, but only from the latest fine-tuning round, or the whole run if it "
+                   "was never fine-tuned) or 'best_from_<N>' (only from epoch N onwards, e.g. for older fine-tuned "
+                   "models whose logs have no stage information)")
+
+
+def select_epoch(exp_folder, epoch_spec, metric=MEAN_BAND_WELL_DICE):
+    """
+    Works out which checkpoint epoch to load.  'best' options only consider epochs that still have a saved
+    checkpoint, since old checkpoints are usually cleaned up during training.
+    :param exp_folder: Experiment folder (containing checkpoints/ and training_logs/)
+    :param epoch_spec: See EPOCH_SPEC_HELP
+    :param metric: Validation metric to maximise for the 'best' options
+    :return: Epoch number (int)
+    """
+    spec = str(epoch_spec)
+    if spec.isdigit():
+        return int(spec)
+    if not spec.startswith('best'):
+        raise ValueError(f'Epoch {epoch_spec} not recognised: give {EPOCH_SPEC_HELP}.')
+
+    logs = load_training_logs(exp_folder)
+    if spec == 'best_last_stage':
+        logs = logs[logs['Stage'] == logs['Stage'].max()]
+    elif spec.startswith('best_from_') and spec[len('best_from_'):].isdigit():
+        logs = logs[logs['Epoch'] >= int(spec[len('best_from_'):])]
+    elif spec != 'best':
+        raise ValueError(f'Epoch {epoch_spec} not recognised: give {EPOCH_SPEC_HELP}.')
+
+    metric = current_metric_name(metric)
+    if metric not in logs:
+        raise ValueError(f'The training logs of {exp_folder} have no {metric} column, so no best epoch can be chosen.')
+    saved = saved_checkpoint_epochs(exp_folder)
+    candidates = logs[logs['Epoch'].isin(saved)].dropna(subset=[metric])
+    if candidates.empty:
+        raise ValueError(f'No logged epoch matching {epoch_spec} has a saved checkpoint in {exp_folder} '
+                         f'(saved: {sorted(saved)}).')
+    best_row = candidates[metric].idxmax() if 'Loss' not in metric else candidates[metric].idxmin()
+    return int(candidates.loc[best_row, 'Epoch'])

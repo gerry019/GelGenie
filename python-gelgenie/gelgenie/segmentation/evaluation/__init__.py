@@ -7,27 +7,22 @@ import sys
 import toml
 
 def model_eval_load(exp_folder, eval_epoch):
+    """
+    Loads a trained model from an experiment folder, ready for inference (on the CPU, in eval mode).
+    :param exp_folder: Experiment folder (containing config.toml, checkpoints/ and training_logs/)
+    :param eval_epoch: Which checkpoint to load: an epoch number, 'best', 'best_last_stage' or 'best_from_<N>'
+                       (see helper_functions.training_logs.select_epoch)
+    :return: The model
+    """
     import toml
     import torch
-    import os
-    import glob
-    import pandas as pd
     from os.path import join
     from gelgenie.segmentation.networks import model_configure
-    from gelgenie.segmentation.helper_functions.stat_functions import load_statistics
-
+    from gelgenie.segmentation.helper_functions.training_logs import select_epoch
 
     model_config = toml.load(join(exp_folder, 'config.toml'))['model']
     model, _, _ = model_configure(**model_config)
-    if eval_epoch == 'best':
-        stats_files = glob.glob(join(exp_folder, 'training_logs', 'training_stats*.csv')) # Adapted for resumed runs
-        stats = pd.concat(
-            [load_statistics(join(exp_folder, 'training_logs'), os.path.basename(f), config='pd') for f in stats_files],
-            ignore_index=True
-        )
-        sel_epoch = stats['Epoch'][stats['Dice Score'].idxmax()]
-    else:
-        sel_epoch = eval_epoch
+    sel_epoch = select_epoch(exp_folder, eval_epoch)
 
     checkpoint = torch.load(f=join(exp_folder, 'checkpoints', 'checkpoint_epoch_%s.pth' % sel_epoch),
                             map_location=torch.device("cpu"))
@@ -37,10 +32,10 @@ def model_eval_load(exp_folder, eval_epoch):
     return model
 
 
-
 @click.command()
 @click.option('--model_and_epoch', '-me', multiple=True,
-              help='Experiments and epochs to evaluate.', type=(str, str))
+              help="Experiments and epochs to evaluate.  Epoch: a number, 'best', 'best_last_stage' (best of the "
+                   "latest fine-tuning round) or 'best_from_<N>' (best from epoch N on).", type=(str, str))
 @click.option('--model_folder', '-p', default=None,
               help='Path to folder containing model config.')
 @click.option('--input_folder', '-i', default=None,

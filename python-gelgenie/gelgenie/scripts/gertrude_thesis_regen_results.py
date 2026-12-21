@@ -14,7 +14,8 @@ ground-truth wells count as background for them, as in the masks they were train
 3-class models on the Band rows; their well and foreground rows are left out of the comparison table.
 
 ``--epoch best`` picks, among the epochs that have a saved checkpoint, the one with the highest validation
-Dice in the training logs (fine-tuned models carry their parent's log rows, whose checkpoints are elsewhere).
+Mean Band-Well Dice in the training logs (fine-tuned models can carry their parent's log rows, whose checkpoints are
+elsewhere). ``best_last_stage`` and ``best_from_<N>`` restrict this to the latest fine-tuning round or to epoch N on.
 
 Re-uses the training-time pieces so preprocessing exactly matches training: ``model_eval_load`` for the
 checkpoint, ``ImageMaskDataset`` for image/mask loading, normalisation and 32-px padding, and
@@ -47,9 +48,7 @@ Example (GGV2 env, which has the fork installed in editable mode):
 Several models: repeat --model_dir (and --epoch, once per model, or once for all; default best).
 """
 
-import glob
 import os
-import re
 import sys
 import time
 from os.path import join
@@ -72,6 +71,7 @@ import gelgenie
 from gelgenie.segmentation.data_handling.dataloaders import ImageMaskDataset
 from gelgenie.segmentation.evaluation import model_eval_load
 from gelgenie.segmentation.helper_functions.dice_score import multiclass_dice_coeff
+from gelgenie.segmentation.helper_functions.training_logs import EPOCH_SPEC_HELP, select_epoch
 
 # Display colours, matching the QuPath extension (GelGenieClasses: Gel Band 0xA3690D, Well 0x33CC33)
 CLASS_COLOURS = {1: (163, 105, 13), 2: (51, 204, 51)}
@@ -203,26 +203,12 @@ def mean_sd(series):
     return f'{series.mean():.3f} ± {series.std(ddof=1):.3f}'
 
 
-def available_epochs(model_dir):
-    epochs = set()
-    for f in os.listdir(join(model_dir, 'checkpoints')):
-        match = re.fullmatch(r'checkpoint_epoch_(\d+)\.pth', f)
-        if match:
-            epochs.add(int(match.group(1)))
-    return epochs
-
-
 def resolve_epoch(model_dir, epoch):
-    """'best' = the highest validation Dice in the training logs among epochs with a saved checkpoint."""
-    if epoch != 'best':
-        return int(epoch)
-    saved = available_epochs(model_dir)
-    stats = pd.concat([pd.read_csv(f) for f in glob.glob(join(model_dir, 'training_logs', 'training_stats*.csv'))],
-                      ignore_index=True)
-    stats = stats[stats['Epoch'].isin(saved)]
-    if stats.empty:
-        sys.exit(f'No logged epoch of {model_dir} has a checkpoint (saved: {sorted(saved)})')
-    return int(stats.loc[stats['Dice Score'].idxmax(), 'Epoch'])
+    """Epoch number to load: see helper_functions.training_logs.select_epoch for the 'best' options."""
+    try:
+        return select_epoch(model_dir, epoch)
+    except ValueError as error:
+        sys.exit(str(error))
 
 
 def comparison_table(df, labels, model_classes):
@@ -446,8 +432,8 @@ def evaluate(args):
 @click.option('--model_dir', required=True, multiple=True,
               help='Experiment folder with config.toml and checkpoints/ (repeat the flag for several models)')
 @click.option('--epoch', multiple=True,
-              help="Checkpoint epoch, or 'best' (highest val Dice among saved checkpoints).  One per --model_dir, "
-                   "or one for all of them.  [default: best]")
+              help=f"Checkpoint to use: {EPOCH_SPEC_HELP}.  One per --model_dir, or one for all of them.  "
+                   "[default: best]")
 @click.option('--label', multiple=True,
               help='Name for each model in tables and figures, one per --model_dir (default: folder name)')
 @click.option('--data_root', required=True, help='Root searched for */test_images + */test_masks folders')
