@@ -20,7 +20,7 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
     :param dir_val_img: Path of directory of validation set images
     :param dir_val_mask: Path of directory of validation set masks
     :param n_channels: (int) Number of colour channels for model input
-    :param val_percent: (float) % of the data that is used as validation normalized between 0 and 1
+    :param val_percent: (float) % of the data that is used as validation (0-100)
     :param batch_size: (int) Number of images loaded per batch
     :param num_workers: (int) Number of workers for dataloader (parallel dataloader threads speed up data processing)
     :param apply_augmentations: (Bool) Whether to apply augmentations when loading training images
@@ -38,7 +38,9 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
         image_names = extract_image_names_from_folder(dir_train_img)
 
         # Calculate expected length of validation set
-        n_val = int(len(image_names) * val_percent)
+        if not 0 < val_percent < 100:
+            raise RuntimeError(f'val_percent must be between 0 and 100 (exclusive), got {val_percent}.')
+        n_val = int(len(image_names) * val_percent / 100)
 
         rng = np.random.default_rng()
         rng.shuffle(image_names, axis=0)
