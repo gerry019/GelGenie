@@ -23,6 +23,8 @@ from skimage.measure import label, regionprops_table
 
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
 
+MASK_SUFFIX = '_raw_mask.tif'  # file names of a method's label map and confidence map (read by lane_analysis)
+CONFIDENCE_SUFFIX = '_confidence_map.tif'
 DEFAULT_BAND_COLOUR = (163, 106, 13)
 DEFAULT_WELL_COLOUR = (0, 255, 0)
 ERROR_COLOURS = {
@@ -118,7 +120,7 @@ def save_label_maps(folder, image_name, labels, confidence=None, colours=None, c
     """
     colours = colours or class_colours()
     create_dir_if_empty(folder)
-    tifffile.imwrite(os.path.join(folder, f'{image_name}_raw_mask.tif'), labels.astype(np.uint8))
+    tifffile.imwrite(os.path.join(folder, image_name + MASK_SUFFIX), labels.astype(np.uint8))
 
     rgba = np.zeros((*labels.shape, 4), dtype=np.uint8)
     for cls, colour in colours.items():
@@ -128,7 +130,7 @@ def save_label_maps(folder, image_name, labels, confidence=None, colours=None, c
 
     if confidence is None:
         return
-    tifffile.imwrite(os.path.join(folder, f'{image_name}_confidence_map.tif'), confidence.astype(np.float32))
+    tifffile.imwrite(os.path.join(folder, image_name + CONFIDENCE_SUFFIX), confidence.astype(np.float32))
     if not confidence_figures:
         return
 

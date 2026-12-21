@@ -26,7 +26,7 @@ public class BandSorter {
     /**
      * Minimum band area as a fraction of the whole image area; bands below this are treated as too
      * small and flagged as {@link GelGenieClasses#FILTERED_BAND} rather than assigned to a lane.
-     * Matches the 0.0075% threshold in the Python {@code DBSCANLaneAnalyzer.filter_bands}.
+     * Matches the 0.0075% threshold in the Python {@code lane_analysis/lanes.py}.
      */
     private static final double MIN_BAND_AREA_FRACTION = 0.000075;
 
@@ -42,7 +42,7 @@ public class BandSorter {
      * axis line is drawn per lane.
      *
      * <p>If no wells are present, everything goes through the DBSCAN lane finder, mirroring the Python
-     * {@code DBSCANLaneAnalyzer}. Split-band repair is a separate, user-triggered step
+     * {@code lanes_from_bands}. Split-band repair is a separate, user-triggered step
      * ({@link #RepairSplitBands(Collection)}).
      */
     public static void LabelBands(Collection<PathObject> annotations){
@@ -69,7 +69,7 @@ public class BandSorter {
     /**
      * Post-processing step (triggered by the user, separate from labelling): within each already
      * labelled lane, merge horizontally-split fragments of a band into one annotation via the convex
-     * hull of their union, mirroring the Python {@code repair_split_bands}. Lanes are read back from
+     * hull of their union, mirroring the Python {@code merge_split_bands}. Lanes are read back from
      * the existing {@code LaneID} labels, so this only makes sense after {@link #LabelBands}. Bands are
      * re-labelled and the lane axes redrawn afterwards.
      */
@@ -186,7 +186,7 @@ public class BandSorter {
     }
 
     /**
-     * Well-centric labelling (mirrors the Python {@code WellCentricLaneAnalyzer}): each well anchors
+     * Well-centric labelling (mirrors the Python {@code lanes_from_wells}): each well anchors
      * one lane and claims the bands whose centroid falls inside its lane box. Bands left without a
      * well mate are clustered into straggler lanes by DBSCAN. All lanes are then handed to
      * {@link #finalizeLanes} for split-band repair and a single left-to-right renumbering.
@@ -253,7 +253,7 @@ public class BandSorter {
 
     /**
      * DBSCAN lane finder used when no wells are present at all, mirroring the Python
-     * {@code DBSCANLaneAnalyzer.cluster_bands}. Every lane is a straggler lane (no well).
+     * {@code lanes_from_bands}. Every lane is a straggler lane (no well).
      */
     private static void labelBandsByDbscan(List<PathObject> bands) {
         List<Lane> lanes = new ArrayList<>();
@@ -304,7 +304,7 @@ public class BandSorter {
 
     /**
      * A fitted lane axis {@code x = slope·y + intercept} plus the vertical extent to draw it over.
-     * Mirrors the Python {@code estimate_lanes}: lanes run vertically, so x is fit as a function of y.
+     * Mirrors the Python {@code _fit_axes}: lanes run vertically, so x is fit as a function of y.
      */
     private static final class LaneAxis {
         final int laneId;
@@ -460,7 +460,7 @@ public class BandSorter {
 
     /**
      * Merges horizontally-split fragments of a band within one lane, mirroring the Python
-     * {@code repair_split_bands}: any pair whose centroids are more side-by-side than stacked
+     * {@code merge_split_bands}: any pair whose centroids are more side-by-side than stacked
      * ({@code |Δy| / |Δx| < 0.5}) is treated as one band split in two. Connected fragments (via a
      * union-find over those pairs) are merged into a single band using the convex hull of their union.
      *
