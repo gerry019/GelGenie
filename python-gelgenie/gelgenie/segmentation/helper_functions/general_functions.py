@@ -56,6 +56,11 @@ def extract_image_names_from_folder(folder, sorted=True, recursive=False):
     return filenames
 
 
+def image_stem(path):
+    """Image name without folder and extension (used to pair images with masks and to name outputs)."""
+    return os.path.splitext(os.path.basename(path))[0]
+
+
 def index_converter(ind, images_per_row, double_indexing=True):
     """
     Converts a singe digit index into a double digit system, if required.

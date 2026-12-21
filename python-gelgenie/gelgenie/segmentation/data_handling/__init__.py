@@ -2,89 +2,97 @@
 # SPDX-FileCopyrightText: The GelGenie Authors
 # SPDX-License-Identifier: Apache-2.0
 
-from torch.utils.data import DataLoader
 import numpy as np
-from gelgenie.segmentation.data_handling.dataloaders import ImageMaskDataset
+import torch
+from torch.utils.data import DataLoader, get_worker_info
+
+from gelgenie.segmentation.data_handling.dataloaders import ImageMaskDataset, find_images
 from .augmentations import get_training_augmentation, get_nondestructive_training_augmentation
-from gelgenie.segmentation.helper_functions.general_functions import extract_image_names_from_folder
+
+
+def _seed_augmentations(worker_id):
+    """
+    Gives each dataloader worker its own random augmentations.  Workers receive a copy of the dataset, including the
+    state of its random generator, so without this they would all draw the same augmentations.
+    :param worker_id: Required by PyTorch but not needed here: torch.initial_seed() already includes it
+    """
+    augmentations = get_worker_info().dataset.augmentations
+    if augmentations:
+        augmentations.set_random_seed(torch.initial_seed() % 2 ** 32)  # differs per worker and per session
+
+
+def _make_loader(dataset, batch_size, num_workers, shuffle):
+    return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers,
+                      pin_memory=torch.cuda.is_available(),  # only speeds up transfers to CUDA GPUs
+                      persistent_workers=num_workers > 0,  # starting workers takes seconds: do it once, not every epoch
+                      worker_init_fn=_seed_augmentations)
+
+
+def split_images(images_dir, val_percent, seed=0):
+    """
+    Randomly splits the images of a folder (or list of folders) into training and validation images.  The split only
+    depends on the images and the seed, so a resumed run keeps the validation set of the original run.
+    :param images_dir: Image folder, or a list of folders (their images are pooled before splitting)
+    :param val_percent: % of the images used for validation (0-100, exclusive; at least one image)
+    :return: Training image paths, validation image paths
+    """
+    if not 0 < val_percent < 100:
+        raise RuntimeError(f'val_percent must be between 0 and 100 (exclusive), got {val_percent}.')
+    image_names = find_images(images_dir)
+    if len(image_names) < 2:
+        raise RuntimeError(f'Splitting needs at least two images, found {len(image_names)} in {images_dir}.')
+    n_val = max(1, int(len(image_names) * val_percent / 100))
+    order = np.random.default_rng(seed).permutation(len(image_names))
+    return [image_names[i] for i in order[n_val:]], [image_names[i] for i in order[:n_val]]
 
 
 def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dataset, dir_val_img, dir_val_mask,
-                               n_channels, val_percent, batch_size, num_workers,
-                               apply_augmentations, weak_augmentations, padding, individual_padding, minmax_norm, num_classes: int = None, invert_images: bool = False,
-                               segments=None):
+                               n_channels, val_percent, batch_size, num_workers, apply_augmentations,
+                               weak_augmentations, padding, individual_padding, minmax_norm, num_classes: int = None,
+                               invert_images: bool = False, segments=None):
     """
     Prepares a matched training and validation dataloader for training a segmentation model.
-    :param dir_train_img: Path of directory of training set images
-    :param dir_train_mask: Path of directory of training set masks
+    :param dir_train_img: Path of directory of training set images, or a list of directories
+    :param dir_train_mask: Path of directory of training set masks, or a list in the same order as dir_train_img
     :param split_training_dataset: (Bool) Whether to split training dataset into training/ validation datasets
-    :param dir_val_img: Path of directory of validation set images
-    :param dir_val_mask: Path of directory of validation set masks
+    :param dir_val_img: Path(s) of directory of validation set images ([]: no validation set)
+    :param dir_val_mask: Path(s) of directory of validation set masks
     :param n_channels: (int) Number of colour channels for model input
     :param val_percent: (float) % of the data that is used as validation (0-100)
     :param batch_size: (int) Number of images loaded per batch
     :param num_workers: (int) Number of workers for dataloader (parallel dataloader threads speed up data processing)
     :param apply_augmentations: (Bool) Whether to apply augmentations when loading training images
     :param weak_augmentations: (Bool) Set to true to only allow non-destructive augmentations
-    :param padding: (Bool) Whether to apply padding to images and masks when loading training and validation images
+    :param padding: (Bool) Whether to apply padding to images and masks when loading training images
     :param individual_padding (Bool) Whether to apply padding to images and masks individually (only batch size of 1 possible)
     :param minmax_norm: (Bool) Whether to apply minmax normalization to images (unique normalisation for each image)
     :param num_classes: (int) Number of segmentation classes (e.g. 2 for background/bands, 3 for background/bands/wells);
                         not needed when segments is given
-    :param invert_images: (Bool) Whether to invert pixel values at load time, for images with bright bands on a dark background
+    :param invert_images: (Bool) Whether to invert pixel values at load time, for images with dark bands on a light background
     :param segments: What the model segments, e.g. ['well'] (see helper_functions.segments).  Masks are converted to
                      the model's labels.  Defaults from num_classes (3 if neither is given).
     :return: Training dataloader, Validation dataloader, number of training images, number of validation images
     """
-
-    # Create datasets
-    if split_training_dataset:  # Split into train / validation partitions TODO: extend this to the multiple folders case
-        image_names = extract_image_names_from_folder(dir_train_img)
-
-        # Calculate expected length of validation set
-        if not 0 < val_percent < 100:
-            raise RuntimeError(f'val_percent must be between 0 and 100 (exclusive), got {val_percent}.')
-        n_val = int(len(image_names) * val_percent / 100)
-
-        rng = np.random.default_rng()
-        rng.shuffle(image_names, axis=0)
-        # Slice off the random images with expected length (without overlap between sets)
-        val_image_names = image_names[:n_val]
-        train_image_names = image_names[n_val:]
+    train_image_names = val_image_names = None  # all images in the folders
+    if split_training_dataset:
         if dir_val_img:
             raise RuntimeError('Did not expect to have a validation set directory when splitting training set.')
-        dir_val_img = dir_train_img
-        dir_val_mask = dir_train_mask
-    else:
-        train_image_names = None
-        val_image_names = None
+        train_image_names, val_image_names = split_images(dir_train_img, val_percent)
+        dir_val_img, dir_val_mask = dir_train_img, dir_train_mask
 
-    if weak_augmentations:
-        augmentations = get_nondestructive_training_augmentation()
-    else:
-        augmentations = get_training_augmentation()
+    augmentations = None
+    if apply_augmentations:
+        augmentations = get_nondestructive_training_augmentation() if weak_augmentations else get_training_augmentation()
 
-    train_set = ImageMaskDataset(dir_train_img, dir_train_mask, n_channels,
-                                 augmentations=augmentations if apply_augmentations else None,
-                                 padding=padding, individual_padding=individual_padding, image_names=train_image_names,
-                                 minmax_norm=minmax_norm, num_classes=num_classes, invert_images=invert_images,
-                                 segments=segments)
+    shared = dict(n_channels=n_channels, minmax_norm=minmax_norm, num_classes=num_classes,
+                  invert_images=invert_images, segments=segments)
+    train_set = ImageMaskDataset(dir_train_img, dir_train_mask, augmentations=augmentations, padding=padding,
+                                 individual_padding=individual_padding, image_names=train_image_names, **shared)
+    train_loader = _make_loader(train_set, batch_size, num_workers, shuffle=True)
+    if not dir_val_img:
+        return train_loader, None, len(train_set), 0
 
-    if len(dir_val_img) == 0:
-        val_loader = None
-        n_val = 0
-    else:
-        val_set = ImageMaskDataset(dir_val_img, dir_val_mask, n_channels,  # validation set enforced to not have extra padding (as will be the case at test time)
-                                   augmentations=None, padding=False, individual_padding=True,
-                                   image_names=val_image_names, minmax_norm=minmax_norm, num_classes=num_classes, invert_images=invert_images,
-                                 segments=segments)
-        n_val = len(val_set)
-        val_loader = DataLoader(val_set, shuffle=False, batch_size=1, num_workers=1, pin_memory=True)
-
-    n_train = len(train_set)
-
-    # Create data loaders
-    loader_args = dict(batch_size=batch_size, num_workers=num_workers, pin_memory=True)
-    train_loader = DataLoader(train_set, shuffle=True, **loader_args)
-
-    return train_loader, val_loader, n_train, n_val
+    # validation images are never augmented and only padded to a multiple of 32, as at test time
+    val_set = ImageMaskDataset(dir_val_img, dir_val_mask, individual_padding=True, image_names=val_image_names, **shared)
+    val_loader = _make_loader(val_set, batch_size=1, num_workers=min(num_workers, 1), shuffle=False)
+    return train_loader, val_loader, len(train_set), len(val_set)

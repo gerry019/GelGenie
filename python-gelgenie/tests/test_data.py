@@ -3,6 +3,7 @@
 
 """Data preparation: image loading and normalisation, padding, mask checks, folder pairing and augmentation."""
 
+import imageio
 import numpy as np
 import pytest
 import tifffile
@@ -10,7 +11,8 @@ import torch
 
 from conftest import image_from_mask, synthetic_mask
 from gelgenie.segmentation.data_handling import (get_nondestructive_training_augmentation,
-                                                 get_training_augmentation, prep_train_val_dataloaders)
+                                                 get_training_augmentation, prep_train_val_dataloaders,
+                                                 split_images, _make_loader)
 from gelgenie.segmentation.data_handling.dataloaders import ImageDataset, ImageMaskDataset
 from gelgenie.segmentation.helper_functions.general_functions import extract_image_names_from_folder
 
@@ -167,3 +169,97 @@ def test_band_only_datasets_accept_masks_with_wells(make_gel_set):
     image_dir, mask_dir, _ = make_gel_set(n=1)
     dataset = ImageMaskDataset(str(image_dir), str(mask_dir), 1, num_classes=2)
     assert set(np.unique(dataset[0]['mask'].numpy())) == {0, 1}
+
+
+@pytest.mark.parametrize('norm', ['minmax_norm', 'percentile_norm'])
+def test_images_with_a_single_grey_level_normalise_to_zeros(tmp_path, norm):
+    write_image(tmp_path / 'im', 'gel', np.full((40, 40), 7, np.uint8))
+    assert (ImageDataset(str(tmp_path / 'im'), 1, **{norm: True})[0]['image'] == 0).all()
+
+
+@pytest.mark.parametrize('padding', [dict(padding=True), dict(individual_padding=True), {}])
+def test_three_channel_models_get_channels_first_images(make_gel_set, padding):
+    image_dir, mask_dir, _ = make_gel_set(n=1)
+    sample = ImageMaskDataset(str(image_dir), str(mask_dir), 3, **padding)[0]
+    assert sample['image'].shape == (3,) + tuple(sample['mask'].shape)
+    grey = ImageMaskDataset(str(image_dir), str(mask_dir), 1, **padding)[0]['image']
+    assert torch.equal(sample['image'], grey.expand(3, -1, -1))
+
+
+def test_images_and_masks_are_paired_by_name_whatever_the_extension(make_gel_set):
+    image_dir, mask_dir, names = make_gel_set(n=2)
+    imageio.v2.imwrite(mask_dir / f'{names[0]}.png', tifffile.imread(mask_dir / f'{names[0]}.tif'))
+    (mask_dir / f'{names[0]}.tif').unlink()
+    dataset = ImageMaskDataset(str(image_dir), str(mask_dir), 1)
+    assert [m.split('/')[-1] for m in dataset.mask_names] == [f'{names[0]}.png', f'{names[1]}.tif']
+
+
+def test_same_file_name_in_two_folders_gets_the_mask_of_its_own_folder(tmp_path):
+    folders = []
+    for i, wells in enumerate((True, False)):
+        mask = synthetic_mask(wells=wells)
+        write_image(tmp_path / str(i) / 'images', 'gel', image_from_mask(mask))
+        write_image(tmp_path / str(i) / 'masks', 'gel', mask)
+        folders.append((str(tmp_path / str(i) / 'images'), str(tmp_path / str(i) / 'masks')))
+    images, masks = zip(*folders)
+    names = [f'{images[1]}/gel.tif', f'{images[0]}/gel.tif']
+    dataset = ImageMaskDataset(list(images), list(masks), 1, image_names=names)
+    assert [m.split('/')[-3] for m in dataset.mask_names] == ['1', '0']
+    with pytest.raises(RuntimeError, match='Every image folder needs a mask folder'):
+        ImageMaskDataset(list(images), masks[0], 1)
+
+
+def test_image_and_mask_of_different_sizes_are_rejected(make_gel_set):
+    image_dir, mask_dir, names = make_gel_set(n=1)
+    tifffile.imwrite(mask_dir / f'{names[0]}.tif', synthetic_mask((64, 64)))
+    with pytest.raises(RuntimeError, match='same size'):
+        ImageMaskDataset(str(image_dir), str(mask_dir), 1)[0]
+
+
+def test_splitting_several_folders_is_reproducible_and_has_no_overlap(make_gel_set):
+    folders = [str(make_gel_set(name=f'set{i}', n=5)[0]) for i in range(2)]
+    train, val = split_images(folders, 20)
+    assert (len(train), len(val)) == (8, 2)
+    assert not set(train) & set(val)
+    assert split_images(folders, 20) == (train, val)  # a resumed run must not train on its validation images
+    assert split_images(folders, 20, seed=1) != (train, val)
+    assert len(split_images(folders, 1)[1]) == 1  # never an empty validation set
+
+
+def loaders(image_dir, mask_dir, **changes):
+    settings = dict(split_training_dataset=False, dir_val_img=[], dir_val_mask=[], n_channels=1, val_percent=10,
+                    batch_size=2, num_workers=0, apply_augmentations=False, weak_augmentations=False, padding=True,
+                    individual_padding=False, minmax_norm=False, num_classes=3)
+    return prep_train_val_dataloaders(image_dir, mask_dir, **{**settings, **changes})
+
+
+def test_loaders_split_several_folders(make_gel_set):
+    sets = [make_gel_set(name=f'set{i}', n=5) for i in range(2)]
+    train_loader, val_loader, n_train, n_val = loaders([str(s[0]) for s in sets], [str(s[1]) for s in sets],
+                                                       split_training_dataset=True, val_percent=20)
+    assert (n_train, n_val) == (8, 2)
+    names = [name for loader in (train_loader, val_loader) for batch in loader for name in batch['image_name']]
+    assert len(set(names)) == 10
+
+
+def test_padded_batches_fit_augmented_images_of_different_sizes(make_gel_set):
+    """90-degree rotations swap height and width, so the padding has to be square."""
+    image_dir, mask_dir, _ = make_gel_set(shapes=[(96, 200), (70, 130)] * 4)
+    train_loader, val_loader, _, _ = loaders(str(image_dir), str(mask_dir), apply_augmentations=True)
+    assert val_loader is None
+    for _ in range(3):
+        for batch in train_loader:
+            assert batch['image'].shape == (2, 1, 224, 224)
+            assert batch['mask'].shape == (2, 224, 224)
+
+
+@pytest.mark.slow
+def test_workers_and_epochs_draw_different_augmentations(make_gel_set):
+    """Each worker gets a copy of the dataset: without reseeding, all of them repeat the same augmentations."""
+    image_dir, mask_dir, names = make_gel_set(n=1)
+    dataset = ImageMaskDataset(str(image_dir), str(mask_dir), 1, augmentations=get_training_augmentation(), padding=True)
+    dataset.image_names, dataset.mask_names = dataset.image_names * 12, dataset.mask_names * 12  # one gel, repeated
+    loader = _make_loader(dataset, batch_size=1, num_workers=2, shuffle=False)
+    first, second = ([batch['image'].numpy().tobytes() for batch in loader] for _ in range(2))
+    assert first[::2] != first[1::2]  # the two workers take turns
+    assert first != second

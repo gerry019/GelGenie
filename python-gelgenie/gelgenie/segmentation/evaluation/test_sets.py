@@ -14,7 +14,7 @@ import os
 from dataclasses import dataclass, field
 from os.path import basename, dirname, join, normpath, relpath
 
-from gelgenie.segmentation.helper_functions.general_functions import extract_image_names_from_folder
+from gelgenie.segmentation.helper_functions.general_functions import extract_image_names_from_folder, image_stem
 
 # test masks of the October 2026 Zenodo set without visible/labelled wells
 NO_WELL_IMAGES = ('132', 'UVP01947May172019', '25_NEB')
@@ -54,11 +54,6 @@ class GelSet:
         """Paths of the gel images in this set, in natural sort order, without the excluded ones."""
         paths = self.image_paths if self.image_paths is not None else extract_image_names_from_folder(self.image_dir)
         return [p for p in paths if image_stem(p) not in set(self.exclude_images)]
-
-
-def image_stem(path):
-    """Image name without folder and extension (as used for masks and outputs)."""
-    return basename(path).split('.')[0]
 
 
 def folder_label(image_dir):
