@@ -146,3 +146,24 @@ def test_train_val_split_uses_val_percent_as_a_percentage(make_gel_set):
         apply_augmentations=False, weak_augmentations=False, padding=False, individual_padding=True,
         minmax_norm=False, num_classes=3)
     assert (n_train, n_val) == (9, 1)
+
+
+@pytest.mark.parametrize('segments, expected', [(['band'], {1: 1, 2: 0}), (['well'], {1: 0, 2: 1}),
+                                                (['band', 'well'], {1: 1, 2: 2})])
+def test_masks_are_converted_to_the_model_labels(make_gel_set, segments, expected):
+    """Masks on disk use 0 background, 1 band, 2 well; each model sees its own labels."""
+    image_dir, mask_dir, names = make_gel_set(n=1)
+    on_disk = tifffile.imread(mask_dir / f'{names[0]}.tif')
+    dataset = ImageMaskDataset(str(image_dir), str(mask_dir), 1, segments=segments)
+    sample = dataset[0]
+    mask = unpad(sample['mask'].numpy(), sample['image_height'], sample['image_width'])
+    for disk_label, model_label in expected.items():
+        assert (mask[on_disk == disk_label] == model_label).all()
+    assert (mask[on_disk == 0] == 0).all()
+    assert dataset.class_weighting.shape == (1, len(segments) + 1)
+
+
+def test_band_only_datasets_accept_masks_with_wells(make_gel_set):
+    image_dir, mask_dir, _ = make_gel_set(n=1)
+    dataset = ImageMaskDataset(str(image_dir), str(mask_dir), 1, num_classes=2)
+    assert set(np.unique(dataset[0]['mask'].numpy())) == {0, 1}

@@ -5,6 +5,7 @@
 import os.path
 import torch
 
+from gelgenie.model_packaging import write_model_info
 from gelgenie.segmentation.evaluation import model_eval_load
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
 
@@ -26,3 +27,4 @@ def torchscript_export(model_folder, epoch):
 
     traced_script_module = torch.jit.trace(net, dummy_input)
     traced_script_module.save(os.path.join(output_folder, descriptive_name + '.pt'))
+    write_model_info(output_folder, descriptive_name, net, epoch)

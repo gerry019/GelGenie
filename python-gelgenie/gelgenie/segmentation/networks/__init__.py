@@ -27,7 +27,16 @@ for category in model_categories:
         available_models[_class.lower()] = ('gelgenie.segmentation.networks.'+category+'.model_gateway.'+_class)
 
 
-def model_configure(model_name='dummy', device='cpu', pytorch_2_compile=False, **kwargs):
+def model_configure(model_name='dummy', device='cpu', pytorch_2_compile=False, segments=None, **kwargs):
+    """
+    Builds a network from a [model] config section.
+    :param segments: What the model segments, e.g. ['band', 'well'] (see helper_functions.segments).  Sets the
+                     number of output channels ('classes') if that is not given; both are checked against each other.
+    :return: network (with a .segments attribute), torchinfo summary, rich summary table
+    """
+    from gelgenie.segmentation.helper_functions.segments import resolve_segments
+    segments = resolve_segments(segments, kwargs.get('classes'))
+    kwargs['classes'] = len(segments) + 1
 
     if model_name == 'dummy':
         net = DummyModel(1, kwargs['classes'])
@@ -42,12 +51,14 @@ def model_configure(model_name='dummy', device='cpu', pytorch_2_compile=False, *
         net = torch.compile(net)
 
     net.to(device=device)
+    net.segments = segments
 
     # prints out model summary to output directory
     model_structure = summary(net, mode='train', depth=5, device=device, verbose=0)
     model_info = [['Network', model_name],
                   ['Trainable Parameters', model_structure.trainable_params],
                   ['Output channels', kwargs['classes']],
+                  ['Segments', ', '.join(['background'] + segments)],
                   ]  # TODO: anything else to add here?
     model_docstring = create_summary_table("Model Summary", ['Parameter', 'Value'], ['cyan', 'green'], model_info)
 

@@ -14,6 +14,7 @@ import torchvision.transforms as transforms
 from rich import print as rprint
 
 from gelgenie.segmentation.helper_functions.general_functions import extract_image_names_from_folder
+from gelgenie.segmentation.helper_functions.segments import SHARED_LABELS, resolve_segments, to_model_labels
 
 
 class ImageDataset(Dataset):
@@ -183,8 +184,10 @@ class ImageDataset(Dataset):
 class ImageMaskDataset(ImageDataset):
     def __init__(self, images_dir, masks_dir, n_channels: int, mask_suffix: str = '.tif',
                  augmentations=None, padding: bool = False, individual_padding=False, image_names=None,
-                 minmax_norm=False, percentile_norm=False, num_classes: int = 3, invert_images=False):
+                 minmax_norm=False, percentile_norm=False, num_classes: int = None, invert_images=False, segments=None):
         """
+        Masks on disk use the shared labels (0 background, 1 band, 2 well).  They are returned in the labels of the
+        model given by segments: e.g. for segments = ['well'], wells become 1 and bands become background.
         :param images_dir: Path of image directory
         :param masks_dir: Path of mask directory
         :param n_channels: (int) Number of colour channels for model input
@@ -195,8 +198,13 @@ class ImageMaskDataset(ImageDataset):
         :param image_names: ([String]) List of image names selected
         :param minmax_norm: (Bool) Whether to apply minmax normalization to images (unique normalisation for each image)
         :param percentile_norm: (Bool) Whether to apply percentile normalization to images (unique normalisation for each image)
+        :param num_classes: Number of model output channels (default 3; checked against segments if both are given)
+        :param segments: What the model segments, e.g. ['band', 'well'] (see helper_functions.segments)
         """
-        self.num_classes = num_classes # To store the value passed in the config for mask processing
+        if segments is None and num_classes is None:
+            num_classes = 3  # bands and wells
+        self.segments = resolve_segments(segments, num_classes)
+        self.num_classes = len(self.segments) + 1  # model labels: background + one per segment
         self.mask_suffix = mask_suffix
         self.mask_names = []
         self.masks_dirs = masks_dir
@@ -240,15 +248,17 @@ class ImageMaskDataset(ImageDataset):
     def extract_full_dataset_metrics(self):
         max_dimension = 0
         # loops through provided images and extracts the largest image dimension for use if padding is selected
-        class_counts = np.zeros((1, self.num_classes), dtype=int) # to work with different models
+        shared_counts = np.zeros(len(SHARED_LABELS), dtype=np.int64)  # pixels per shared label over all masks
         for file in self.mask_names:  # TODO: should this be changed to rectangular rather than square images?
             image = imageio.v2.imread(file)  # TODO: does this need updating?
             max_dimension = max(max_dimension, image.shape[0], image.shape[1])
-            unique, counts = np.unique(image, return_counts=True)
-            if unique.min() < 0 or unique.max() >= self.num_classes:
-                raise RuntimeError(f'Mask data does not match expected format. Found values {unique.tolist()} in '
-                                   f'{file}, but only 0-{self.num_classes - 1} are allowed for {self.num_classes} classes.')
-            class_counts[0, unique] += counts
+            self.check_mask_values(image, file)
+            shared_counts += np.bincount(image.ravel(), minlength=len(SHARED_LABELS))
+        # the same counts in the model's labels: classes the model does not segment count as background
+        class_counts = np.zeros((1, self.num_classes), dtype=np.int64)
+        for model_label, name in enumerate(self.segments, start=1):
+            class_counts[0, model_label] = shared_counts[SHARED_LABELS[name]]
+        class_counts[0, 0] = shared_counts.sum() - class_counts.sum()
 
         max_dimension = 32 * (max_dimension // 32 + 1)  # to be divisible by 32 as required by smp-UNet/ UNet++
         # weight = total pixels / (classes * class pixels).  A class with no pixels in the dataset gets a weight of 0
@@ -257,40 +267,29 @@ class ImageMaskDataset(ImageDataset):
         class_weighting = np.zeros(class_counts.shape, dtype=np.float64)
         class_weighting[present] = np.sum(class_counts) / (class_counts.shape[1] * class_counts[present])
         if not present.all():
-            missing = [name for name, p in zip(['background', 'bands', 'wells'], present[0]) if not p]
+            missing = [name for name, p in zip(['background'] + self.segments, present[0]) if not p]
             rprint(f'[bold yellow]No pixels of class(es) {missing} found in {self.masks_dirs}: '
                    f'their loss weight is set to 0.[/bold yellow]')
 
         if self.padding:
             rprint(f'[bold blue]Padding images to {max_dimension}x{max_dimension}[/bold blue]')
         # Dynamic  print depending  on the number of classes, class names can be updated accordingly
-        class_names = ['background', 'bands', 'wells'][:self.num_classes] 
+        class_names = ['background'] + self.segments
         print("Class weighting is " + ", ".join(f"{class_weighting.flat[i]:.8f} for {class_names[i]}" for i in range(self.num_classes)))
         return {'Max Dimension': max_dimension, 'Class Weighting': class_weighting}
 
     @staticmethod
-    def load_mask(filename, num_classes=3): # value of num_classes updates from config
+    def check_mask_values(mask, filename):
+        """Masks may only hold the shared labels: 0 background, 1 band, 2 well."""
+        if mask.min() < 0 or mask.max() > max(SHARED_LABELS.values()):
+            raise RuntimeError(f'Mask data does not match expected format. Found values {np.unique(mask).tolist()} '
+                               f'in {filename}, but only 0 (background), 1 (band) and 2 (well) are allowed.')
+
+    def load_mask(self, filename):
+        """Reads a mask, checks its values and converts it to the model's labels."""
         mask = np.array(Image.open(filename))
-        # masks are specially prepared for easy reading, so there shouldn't the need for any further processing.
-        # However, I have left a check here to indicate if something changes in the input data.
-        unique = np.unique(mask)  # Acquire unique pixel values of the mask
-        allowed = set(range(num_classes)) 
-        u = set(unique.tolist())
-
-        if not u.issubset(allowed): # This allows masks that have a missing class
-            raise RuntimeError(
-                f"Mask data does not match expected format. "
-                f"Found values {sorted(u)} in {filename}"
-            )
-        
-
-        # Previous processing:
-        # Final pixel value = Index of original pixel value in the list of unique pixel values
-        # np.where(unique==i) creates a tuple containing array of indexes, in this case only 1 index will be available
-        # i.e. [5, 9, 7] --> [0, 2, 1]
-        # final_mask = np.array([[np.where(unique == i)[0][0] for i in j] for j in mask])
-
-        return mask
+        self.check_mask_values(mask, filename)
+        return to_model_labels(mask, self.segments)  # e.g. wells count as background for a band-only model
 
     def __getitem__(self, idx):
         img_file = self.image_names[idx]
@@ -300,7 +299,7 @@ class ImageMaskDataset(ImageDataset):
             raise RuntimeError('Gel and mask images do not match - there is some mismatch in the data folders provided')
 
         img_array = self.load_image(filename=img_file)
-        mask_array = self.load_mask(mask_file, self.num_classes) # For loading masks
+        mask_array = self.load_mask(mask_file)
         orig_height, orig_width = img_array.shape[0], img_array.shape[1]
 
         assert img_array.shape == mask_array.shape, \

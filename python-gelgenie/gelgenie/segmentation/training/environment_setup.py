@@ -7,6 +7,8 @@ import os
 import copy
 from rich import print as rprint
 
+from gelgenie.segmentation.helper_functions.segments import complete_model_config
+
 training_folder = os.path.abspath(os.path.join(__file__, os.path.pardir))
 defaults_folder = os.path.join(training_folder, 'config_files', 'defaults')
 global_default_config = toml.load(os.path.join(defaults_folder,
@@ -61,11 +63,27 @@ def merge_configs(*configs):
     merged = {}
     for config in configs:
         for key, val in config.items():
-            if isinstance(val, dict) and isinstance(merged.get(key), dict):
+            if key == 'model' and isinstance(val, dict) and isinstance(merged.get(key), dict):
+                merged[key] = _merge_model_sections(merged[key], val)
+            elif isinstance(val, dict) and isinstance(merged.get(key), dict):
                 merged[key] = merge_configs(merged[key], val)
             else:
                 merged[key] = copy.deepcopy(val)
     return merged
+
+
+def _merge_model_sections(lower, higher):
+    """
+    Merges two [model] sections.  `segments` and `classes` both describe the output channels, so a config that sets
+    only one of them replaces both: e.g. segments = ["well"] in a parameter config overrides classes = 3 from a
+    user default config, instead of clashing with it.
+    """
+    lower = dict(lower)
+    if 'segments' in higher and 'classes' not in higher:
+        lower.pop('classes', None)
+    if 'classes' in higher and 'segments' not in higher:
+        lower.pop('segments', None)
+    return merge_configs(lower, higher)
 
 
 def _check_defined(params, section=None):
@@ -85,6 +103,11 @@ def apply_defaults(params):
     """
     new_params = merge_configs(global_default_config, params)
     _check_defined(new_params)
+    # segments and classes are filled in from each other and checked (see helper_functions.segments)
+    try:
+        new_params['model'] = complete_model_config(new_params['model'])
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
     # the damper needs one value per class, so its default depends on the number of classes
     new_params['training'].setdefault('class_loss_weight_damper', [1.0] * new_params['model']['classes'])
     return new_params

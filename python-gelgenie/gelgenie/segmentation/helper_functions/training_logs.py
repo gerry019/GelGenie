@@ -31,8 +31,14 @@ LEGACY_COLUMNS = {
 LEGACY_DUPLICATES = ['Foreground Validation Dice score mean']  # 0.5 * (band + well): the same as 'Dice Score'
 
 
-def class_dice_name(class_index):
-    return CLASS_DICE_NAMES.get(class_index, f'Class {class_index} Dice Score')
+SEGMENT_DICE_NAMES = {'band': CLASS_DICE_NAMES[1], 'well': CLASS_DICE_NAMES[2]}
+
+
+def class_dice_name(segment):
+    """Log column of a class's validation Dice: segment is a name ('band', 'well') or a shared class index."""
+    if isinstance(segment, str):
+        return SEGMENT_DICE_NAMES[segment]
+    return CLASS_DICE_NAMES.get(segment, f'Class {segment} Dice Score')
 
 
 def current_metric_name(name):

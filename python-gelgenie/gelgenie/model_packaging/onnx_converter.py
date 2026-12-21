@@ -7,6 +7,7 @@ import onnx
 from onnxsim import simplify
 import os
 
+from gelgenie.model_packaging import write_model_info
 from gelgenie.segmentation.evaluation import model_eval_load
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
 
@@ -66,6 +67,7 @@ def simple_onnx_export(model_folder, epoch, fixed_axes=False, dummy_image_dimens
     assert check, "Simplified ONNX model could not be validated"
 
     onnx.save(model_simp, final_file)
+    write_model_info(output_folder, descriptive_name, net, epoch)
     os.remove(temp_file)  # deletes temporary onnx model, only simplified version needed
 
     return net, final_file

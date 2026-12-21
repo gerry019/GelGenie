@@ -6,6 +6,20 @@ import rich_click as click
 import sys
 
 
+def write_model_info(output_folder, descriptive_name, net, epoch):
+    """
+    Writes <descriptive_name>_info.json next to an exported model: its number of output channels and what each channel
+    after the background is (segments, e.g. ["band", "well"]; see helper_functions.segments), so a well-only model can
+    be told apart from a band-only one.  The QuPath extension does not read this file yet.
+    """
+    import json
+    import os
+    info = {'num_classes': int(net.n_classes), 'segments': list(net.segments),
+            'classes': ['background'] + list(net.segments), 'epoch': str(epoch)}
+    with open(os.path.join(output_folder, descriptive_name + '_info.json'), 'w') as f:
+        json.dump(info, f, indent=2)
+
+
 @click.command()
 @click.option('--model_folder', required=True, help='model directory for conversion.')
 @click.option('--epoch', '-e', required=True, help='Epoch checkpoint to convert.')

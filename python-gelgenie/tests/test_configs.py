@@ -136,3 +136,36 @@ def test_class_loss_weight_damper_of_the_wrong_length_raises():
     params = es.apply_defaults(minimal_config(class_loss_weight_damper=[1.0, 0.5]))  # 3-class model
     with pytest.raises(RuntimeError, match='class_loss_weight_damper'):
         es.environment_checks(params)
+
+
+def test_segments_set_the_number_of_classes():
+    params = es.apply_defaults({'experiment_name': 'x', 'base_dir': 'y',
+                                'data': {'dir_train_img': 'a', 'dir_train_mask': 'b'},
+                                'model': {'model_name': 'dummy', 'segments': ['band', 'well']}})
+    assert params['model']['classes'] == 3
+    assert params['training']['class_loss_weight_damper'] == [1.0, 1.0, 1.0]
+
+
+def test_old_configs_get_segments_from_the_number_of_classes():
+    for classes, segments in ((2, ['band']), (3, ['band', 'well'])):
+        params = es.apply_defaults({'experiment_name': 'x', 'base_dir': 'y',
+                                    'data': {'dir_train_img': 'a', 'dir_train_mask': 'b'},
+                                    'model': {'model_name': 'dummy', 'classes': classes}})
+        assert params['model']['segments'] == segments
+
+
+def test_segments_in_a_later_config_replace_classes_from_an_earlier_one():
+    merged = es.merge_configs({'model': {'model_name': 'dummy', 'classes': 3}}, {'model': {'segments': ['well']}})
+    params = es.apply_defaults({'experiment_name': 'x', 'base_dir': 'y',
+                                'data': {'dir_train_img': 'a', 'dir_train_mask': 'b'}, **merged})
+    assert params['model']['segments'] == ['well'] and params['model']['classes'] == 2
+
+
+@pytest.mark.parametrize('model, message', [({'classes': 3, 'segments': ['well']}, 'output channels'),
+                                            ({'segments': ['bands']}, 'Unknown segment'),
+                                            ({'segments': ['band', 'band']}, 'each class once'),
+                                            ({'classes': 4}, 'segments')])
+def test_inconsistent_segments_raise(model, message):
+    with pytest.raises(RuntimeError, match=message):
+        es.apply_defaults({'experiment_name': 'x', 'base_dir': 'y', 'data': {'dir_train_img': 'a', 'dir_train_mask': 'b'},
+                           'model': {'model_name': 'dummy', **model}})

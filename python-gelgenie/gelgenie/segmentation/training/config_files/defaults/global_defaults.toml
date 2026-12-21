@@ -22,7 +22,9 @@ minmax_norm = false
 
 [model]
 model_name = 'UNDEFINED'   # model architecture name
-classes = 2     # Number of possible segmentation classes
+classes = 2     # Number of output channels (background + segmented classes)
+# segments = ["band"]   # What the output channels after the background are: ["band"], ["well"] or ["band", "well"].
+                        # Defaults from classes (2: ["band"], 3: ["band", "well"]); set it for well-only models.
 in_channels = 1 # Number of input channels
 [training]
 loss = ['dice', 'crossentropy']
