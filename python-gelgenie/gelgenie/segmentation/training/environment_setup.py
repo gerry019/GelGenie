@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import toml
-from collections import defaultdict
 import os
 import copy
 from rich import print as rprint
@@ -30,44 +29,57 @@ def get_user_config(user):
 
 def cli_sort_and_classify(params):
     """
-    Sorts all CLI inputs into their respective parameter sub-dictionaries.
+    Sorts CLI inputs into the config sections they belong to, as laid out in the global defaults.
     :param params: CLI params (no inner dictionaries)
-    :return: Sorted parameters dictionary with sub-dictionaries
+    :return: Parameters dictionary with one sub-dictionary per section, plus any top-level settings
     """
-    new_param_dict = defaultdict(dict)
+    sorted_params = {}
     for key, val in params.items():
-        for root_key, root_content in global_default_config.items():
-            if isinstance(root_content, dict):
-                if key in root_content:
-                    new_param_dict[root_key][key] = val
+        if key in global_default_config and not isinstance(global_default_config[key], dict):
+            sorted_params[key] = val  # top-level setting, e.g. experiment_name or base_dir
+            continue
+        sections = [root_key for root_key, root_content in global_default_config.items()
+                    if isinstance(root_content, dict) and key in root_content]
+        if not sections:
+            raise RuntimeError(f'CLI option {key} does not match any setting in the global defaults.')
+        sorted_params.setdefault(sections[0], {})[key] = val
+    return sorted_params
+
+
+def merge_configs(*configs):
+    """
+    Merges configs key by key, so a later config only overrides the settings it actually contains.
+    Nested sections (e.g. [training.scheduler_specs]) are merged the same way.  No input is modified.
+    :param configs: Parameter dictionaries, from lowest to highest priority
+    :return: New merged parameters dictionary
+    """
+    merged = {}
+    for config in configs:
+        for key, val in config.items():
+            if isinstance(val, dict) and isinstance(merged.get(key), dict):
+                merged[key] = merge_configs(merged[key], val)
             else:
-                new_param_dict[key] = val
-    return new_param_dict
+                merged[key] = copy.deepcopy(val)
+    return merged
+
+
+def _check_defined(params, section=None):
+    for key, val in params.items():
+        if isinstance(val, dict):
+            _check_defined(val, key)
+        elif isinstance(val, str) and 'UNDEFINED' in val:
+            raise RuntimeError(f'{key} in {section} needs to be defined.' if section else f'{key} needs to be defined.')
 
 
 def apply_defaults(params):
     """
-    Applies default parameter values to any that are missing in the input dictionary.
+    Fills in default values for any settings missing from the input dictionary.  Neither the input nor
+    the global defaults are modified.
     :param params: Full parameters dictionary
-    :return: Full parameters dictionary with defaults applied if any were missing
+    :return: New parameters dictionary with defaults applied
     """
-    new_params = copy.copy(global_default_config)
-
-    for root_key, root_content in new_params.items():
-        if isinstance(root_content, dict):
-            new_params[root_key].update(params[root_key])
-        else:
-            if root_key in params:
-                new_params[root_key] = params[root_key]
-
-    for root_key, root_content in new_params.items():
-        if isinstance(root_content, dict):
-            for inner_key, inner_content in root_content.items():
-                if isinstance(inner_content, str) and 'UNDEFINED' in inner_content:
-                    raise RuntimeError('%s in %s needs to be defined.' % (inner_key, root_key))
-        else:
-            if isinstance(root_content, str) and 'UNDEFINED' in root_content:
-                raise RuntimeError('%s needs to be defined.' % root_key)
+    new_params = merge_configs(global_default_config, params)
+    _check_defined(new_params)
     return new_params
 
 

@@ -50,9 +50,9 @@ def test_config_file_values_override_defaults():
 
 
 def test_cli_option_overrides_only_that_value():
-    config = minimal_config(epochs=600, optimizer_type='rmsprop')
-    config.update(es.cli_sort_and_classify({'lr': 1e-3}))  # mirrors routine_training.segmentation_network_trainer
-    params = es.apply_defaults(config)
+    cli_params = es.cli_sort_and_classify({'lr': 1e-3})
+    # mirrors routine_training.segmentation_network_trainer
+    params = es.apply_defaults(es.merge_configs(minimal_config(epochs=600, optimizer_type='rmsprop'), cli_params))
     assert params['training']['lr'] == 1e-3
     assert params['training']['epochs'] == 600
     assert params['training']['optimizer_type'] == 'rmsprop'
@@ -61,10 +61,30 @@ def test_cli_option_overrides_only_that_value():
 @pytest.mark.parametrize('option, section', [
     ('lr', 'training'),
     ('model_cleanup_frequency', 'training'),
-    ('validation', 'data'),  # CLI name for the val_percent setting
+    ('val_percent', 'data'),  # --validation is kept as an alias
 ])
 def test_cli_options_reach_their_section(option, section):
     assert option in es.cli_sort_and_classify({option: 1}).get(section, {})
+
+
+def test_every_cli_option_has_a_config_section():
+    from gelgenie.segmentation.routine_training import segmentation_network_trainer
+    options = [p.name for p in segmentation_network_trainer.params
+               if p.name not in ('parameter_config', 'user_default_config')]
+    es.cli_sort_and_classify({option: 1 for option in options})  # raises if an option matches no setting
+
+
+def test_unknown_cli_option_raises():
+    with pytest.raises(RuntimeError, match='not_a_setting'):
+        es.cli_sort_and_classify({'not_a_setting': 1})
+
+
+def test_merge_configs_merges_nested_sections_key_by_key():
+    low = {'training': {'lr': 1, 'scheduler_specs': {'restart_period': 100, 't_mult': 2}}}
+    high = {'training': {'scheduler_specs': {'restart_period': 50}}}
+    merged = es.merge_configs(low, high)
+    assert merged['training'] == {'lr': 1, 'scheduler_specs': {'restart_period': 50, 't_mult': 2}}
+    assert low['training']['scheduler_specs']['restart_period'] == 100  # inputs are not modified
 
 
 def test_apply_defaults_leaves_global_defaults_unchanged():

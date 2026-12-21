@@ -49,7 +49,7 @@ import os
               help='[int] How many workers for dataloader simultaneously ,'
                    '(parallel dataloader threads, speed up data processing)')
 @click.option('--batch_size', type=click.INT, default=None, help='[int] Batch size for dataloader')
-@click.option('--validation', type=click.INT, default=None,
+@click.option('--val_percent', '--validation', type=click.INT, default=None,
               help='[int] % of the data that is used as validation (0-100)')
 @click.option('--in_channels', type=click.INT, default=None, help='[int] Number of colour channels for model input')
 @click.option('--apply_augmentations', type=click.BOOL, default=None,
@@ -59,24 +59,16 @@ def segmentation_network_trainer(parameter_config, user_default_config, **kwargs
     import toml
     from os.path import join
     from gelgenie.segmentation.training.environment_setup import get_user_config, \
-        cli_sort_and_classify, apply_defaults, environment_checks
+        cli_sort_and_classify, merge_configs, apply_defaults, environment_checks
     from gelgenie.segmentation.training.core_training import TrainingHandler
 
     kwargs = {k: v for (k, v) in kwargs.items() if v is not None}  # filters out none values i.e. not specified params
-    kwargs = cli_sort_and_classify(kwargs)  # sorts params into their respective category folders
+    cli_params = cli_sort_and_classify(kwargs)  # sorts params into their respective config sections
 
-    if user_default_config:  # update params with default user-specific config
-        extracted_kwargs = get_user_config(user_default_config)
-        extracted_kwargs.update(kwargs)
-        kwargs = extracted_kwargs
-
-    if parameter_config:  # updates all params from file
-        combined_params = toml.load(parameter_config)
-        combined_params.update(kwargs)  # prioritize command-line configuration over config file
-    else:
-        combined_params = kwargs
-
-    combined_params = apply_defaults(combined_params)  # applies default values to params that are not specified
+    # priority, lowest to highest: global defaults < user default config < parameter config < CLI options
+    user_params = get_user_config(user_default_config) if user_default_config else {}
+    file_params = toml.load(parameter_config) if parameter_config else {}
+    combined_params = apply_defaults(merge_configs(user_params, file_params, cli_params))
 
     environment_checks(combined_params)  # checks for any issues/problems
     # TODO: add click command that prints out defaults
