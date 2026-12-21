@@ -12,17 +12,15 @@ batch_size = 4  # Batch size for dataloader
 num_workers = 1 # parallel threads to use to speed up data processing
 img_scale = 0.5 # TODO: is this necessary to be 0.5?
 validation = 10 # % of the data that is used as validation (0-100)
-bilinear = false
 base_dir = './'
 split_training_dataset = false
 apply_augmentations = false
 padding = false
 
 [model]
-model_name = 'milesial-UNet'   # model architecture name
+model_name = 'smp_unet'   # model architecture name
 
 classes = 2     # Number of possible segmentation classes
-bilinear = false # Use bilinear upsampling within down/up blocks in unet network
 
 [training]
 loss = 'both'

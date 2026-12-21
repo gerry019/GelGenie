@@ -82,6 +82,5 @@ DAUNet (MIT, as declared in its README)
 
 Pytorch-UNet (GPL-3.0; scheduled for removal)
     https://github.com/milesial/Pytorch-UNet
-    Copied or adapted in networks/UNets/unet_parts.py,
-    networks/UNets/model_gateway.py (milesial_UNet) and
-    helper_functions/dice_score.py.
+    Adapted in helper_functions/dice_score.py. The copied milesial_UNet
+    model and networks/UNets/unet_parts.py were removed in December 2026.

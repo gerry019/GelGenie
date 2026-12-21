@@ -22,7 +22,6 @@ dir_mask = 'C:/2022_Summer_Intern/Gel_Images_UNet_Test/Masks_all_nathan+selected
 name = 'UNet'   # model architecture name
 lr = 1e-5       # learning rate
 classes = 2     # Number of possible segmentation classes
-bilinear = false # Use bilinear upsampling within down/up blocks in unet network
 
 #[training]
 epochs = 10     # Number of epochs to run

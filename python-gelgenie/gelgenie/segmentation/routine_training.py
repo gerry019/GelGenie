@@ -13,7 +13,7 @@ import os
                                                        'containing configs for this experiment')
 @click.option('--user_default_config', '-u', default=None, help='[String] Default user training config to use')
 # model params
-@click.option('--model_name', default=None, help='[String] Which model is used [milesial-UNet/UNetPlusPlus/smp-UNet]')
+@click.option('--model_name', default=None, help='[String] Which model is used (e.g. smp_unet, smp_unetplusplus, monai_attunet)')
 @click.option('--load_checkpoint', default=None,
               help='[Bool/String] Load model with specific epoch number from a .pth file in the model checkpoints folder')
 @click.option('--classes', type=click.INT, default=None, help='[int] Number of classes/probabilities per pixel')
