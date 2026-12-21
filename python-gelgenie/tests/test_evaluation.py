@@ -15,7 +15,8 @@ import torch
 from PIL import Image
 
 from conftest import ThresholdModel
-from gelgenie.segmentation.evaluation.core_functions import segment_and_plot, segment_and_quantitate
+from gelgenie.segmentation.evaluation.core_functions import (hausdorff_distances, segment_and_plot,
+                                                             segment_and_quantitate)
 from gelgenie.segmentation.helper_functions.dice_score import dice_coeff, multiclass_dice_coeff
 
 
@@ -40,6 +41,47 @@ def test_multiclass_dice_averages_classes():
     assert multiclass_dice_coeff(pred, true).item() == pytest.approx(0.5, abs=1e-5)
 
 
+def square(shape=(40, 40), top=10, left=10, size=10):
+    mask = np.zeros(shape, bool)
+    mask[top:top + size, left:left + size] = True
+    return mask
+
+
+def test_hausdorff_of_a_shifted_square():
+    assert hausdorff_distances(square(), square(left=13)) == pytest.approx((3.0, 3.0))
+    assert hausdorff_distances(square(), square()) == (0.0, 0.0)
+
+
+def test_hd95_ignores_a_single_outlier():
+    pred = square(shape=(100, 100), size=40)
+    pred[90, 90] = True  # one stray pixel far from everything
+    gt = square(shape=(100, 100), size=40)
+    hd, hd95 = hausdorff_distances(gt, pred)
+    assert hd > 30
+    assert hd95 == 0
+
+
+def test_hausdorff_empty_mask_conventions():
+    empty, diagonal = np.zeros((30, 40), bool), 50.0
+    assert hausdorff_distances(empty, empty) == (0.0, 0.0)
+    assert hausdorff_distances(square(shape=(30, 40)), empty) == pytest.approx((diagonal, diagonal))
+    assert hausdorff_distances(empty, square(shape=(30, 40))) == pytest.approx((diagonal, diagonal))
+    assert np.isnan(hausdorff_distances(empty, square(shape=(30, 40)), empty_gt_is_undefined=True)).all()
+
+
+def test_well_hausdorff_is_left_out_for_gels_without_wells(make_gel_set, tmp_path):
+    with_wells = make_gel_set(name='wells', n=1)
+    without_wells = make_gel_set(name='no_wells', n=1, wells=False)
+    output = tmp_path / 'out'
+    segment_and_quantitate([ThresholdModel(3)], ['model'], [str(with_wells[0]), str(without_wells[0])],
+                           [str(with_wells[1]), str(without_wells[1])], str(output), num_classes=3)
+    table = pd.read_csv(output / 'metrics' / 'Well Hausdorff Distance.csv', index_col='Image')
+    assert table['model'].isna().sum() == 1  # the gel without wells
+    assert table.loc['mean', 'model'] == 0  # the mean only covers the gel with wells
+    mean_table = pd.read_csv(output / 'metrics' / 'Mean Band-Well Hausdorff Distance.csv', index_col='Image')
+    assert mean_table['model'].isna().sum() == 1
+
+
 def read_metric(output, name, model='model'):
     table = pd.read_csv(output / 'metrics' / f'{name}.csv', index_col='Image')
     return table.loc['mean', model]
@@ -58,7 +100,12 @@ def test_quantitation_with_perfect_model(make_gel_set, tmp_path, num_classes):
         assert read_metric(output, 'Mean Band-Well Dice Score') == pytest.approx(1.0, abs=1e-4)
     else:
         assert not (output / 'metrics' / 'Mean Band-Well Dice Score.csv').exists()
-    assert read_metric(output, 'Hausdorff Distance') == 0
+        assert not (output / 'metrics' / 'Well HD95.csv').exists()
+    hausdorff = ['Hausdorff Distance', 'HD95', 'Band Hausdorff Distance', 'Band HD95']
+    if num_classes == 3:
+        hausdorff += ['Well Hausdorff Distance', 'Well HD95', 'Mean Band-Well Hausdorff Distance', 'Mean Band-Well HD95']
+    for metric in hausdorff:
+        assert read_metric(output, metric) == 0, metric
     for name in names:
         saved = tifffile.imread(output / 'model' / f'{name}_raw_mask.tif')
         assert np.array_equal(saved, tifffile.imread(mask_dir / f'{name}.tif'))

@@ -15,7 +15,7 @@ import matplotlib.pyplot as plt
 import tifffile as tiff
 from scipy import ndimage as ndi
 from skimage.color import label2rgb
-from scipy.spatial.distance import directed_hausdorff
+from scipy.spatial import cKDTree
 from skimage.segmentation import find_boundaries
 from skimage.measure import label, regionprops_table
 from matplotlib.patches import Patch
@@ -96,16 +96,34 @@ def classical_methods_allowed(models, num_classes=2):
     return True
 
 
-def symmetric_hausdorff(boundary_a, boundary_b, image_shape):
+def boundary_points(mask):
+    """Pixel coordinates of the outer boundary of a 2D binary mask."""
+    return np.argwhere(find_boundaries(np.asarray(mask).astype(int), mode="outer"))
+
+
+def hausdorff_distances(gt_mask, pred_mask, empty_gt_is_undefined=False):
     """
-    Symmetric Hausdorff distance between two point sets.  Returns 0 if both are empty, and the image diagonal (the
-    largest possible distance) if only one is, rather than the infinity scipy gives for an empty set.
+    Symmetric Hausdorff distance and HD95 (95th percentile instead of the maximum, as in MedPy) between the outer
+    boundaries of two 2D binary masks, in pixels.
+
+    Empty masks: both empty gives 0.  If only one is empty, the image diagonal (the largest possible distance) is
+    returned, unless the ground truth is empty and empty_gt_is_undefined is set, which returns NaN (used for per-class
+    scores, so images without that class drop out of the class mean).
+    :return: (hausdorff distance, hd95)
     """
-    if len(boundary_a) == 0 and len(boundary_b) == 0:
-        return 0.0
-    if len(boundary_a) == 0 or len(boundary_b) == 0:
-        return float(np.hypot(*image_shape[:2]))
-    return max(directed_hausdorff(boundary_a, boundary_b)[0], directed_hausdorff(boundary_b, boundary_a)[0])
+    gt_points, pred_points = boundary_points(gt_mask), boundary_points(pred_mask)
+    if len(gt_points) == 0 and empty_gt_is_undefined:
+        return float('nan'), float('nan')
+    if len(gt_points) == 0 and len(pred_points) == 0:
+        return 0.0, 0.0
+    if len(gt_points) == 0 or len(pred_points) == 0:
+        diagonal = float(np.hypot(*np.asarray(gt_mask).shape[:2]))
+        return diagonal, diagonal
+    gt_to_pred = cKDTree(pred_points).query(gt_points)[0]  # distance from each gt point to its nearest prediction
+    pred_to_gt = cKDTree(gt_points).query(pred_points)[0]
+    hd = max(gt_to_pred.max(), pred_to_gt.max())
+    hd95 = max(np.percentile(gt_to_pred, 95), np.percentile(pred_to_gt, 95))
+    return float(hd), float(hd95)
 
 
 def save_model_output(output_folder, model_name, image_name, labelled_image):
@@ -424,7 +442,7 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
     # 'Foreground' Dice of the 3-class thesis results.  For 2-class outputs both reduce to the band Dice.
     metrics_for_zip = ['Merged Foreground Dice Score', 'MultiClass Dice Score',
                       'True Negatives', 'False Positives', 'False Negatives', 'True Positives', 
-                      'Precision', 'Recall', 'Foreground F1', 'Hausdorff Distance']
+                      'Precision', 'Recall', 'Foreground F1', 'Hausdorff Distance', 'HD95']
 
     # ALL metrics (for initialization and CSV output)
     all_metrics = metrics_for_zip + [
@@ -432,7 +450,9 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
           'Band TP', 'Band FP', 'Band FN', 'Band TN',
           'Band Precision', 'Band Recall', 'Band F1',
           'Well TP', 'Well FP', 'Well FN', 'Well TN',
-          'Well Precision', 'Well Recall', 'Well F1']
+          'Well Precision', 'Well Recall', 'Well F1',
+          'Band Hausdorff Distance', 'Band HD95', 'Well Hausdorff Distance', 'Well HD95',
+          'Mean Band-Well Hausdorff Distance', 'Mean Band-Well HD95']
 
 
     for metric in all_metrics:
@@ -599,14 +619,27 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
 
             # Hausdorff distance between the merged foreground (bands + wells) boundaries, in pixels.  Built from 2D
             # masks: stacking the band and well channels would make the class axis a third spatial dimension.
-            gt_foreground = (1 - gt_one_hot[0, 0, ...]).cpu().numpy().astype(int)
-            pred_foreground = (1 - torch_one_hot[0, 0, ...]).cpu().numpy().astype(int)
-            ground_truth_boundary = np.argwhere(find_boundaries(gt_foreground, mode="outer"))
-            prediction_boundary = np.argwhere(find_boundaries(pred_foreground, mode="outer"))
+            gt_foreground = (1 - gt_one_hot[0, 0, ...]).cpu().numpy()
+            pred_foreground = (1 - torch_one_hot[0, 0, ...]).cpu().numpy()
+            hausdorff_distance, hd95 = hausdorff_distances(gt_foreground, pred_foreground)
 
-            hausdorff_distance = symmetric_hausdorff(ground_truth_boundary, prediction_boundary, np_image.shape)
+            # per-class Hausdorff distances (ML models only, like the per-class Dice).  NaN when the ground truth has
+            # no pixels of the class; the band-well mean only exists when both classes are defined.
+            if mname not in ['watershed', 'multiotsu'] and mname not in nnunet_model_names:
+                gt_classes = gt_mask.numpy().squeeze().astype(int)
+                pred_classes = mask.argmax(axis=0)
+                class_hd = {}
+                for cls_id, cls_name in [(1, 'Band'), (2, 'Well')][:method_classes - 1]:
+                    class_hd[cls_name] = hausdorff_distances(gt_classes == cls_id, pred_classes == cls_id,
+                                                             empty_gt_is_undefined=True)
+                    record(f'{cls_name} Hausdorff Distance', image_name, mname, class_hd[cls_name][0])
+                    record(f'{cls_name} HD95', image_name, mname, class_hd[cls_name][1])
+                if len(class_hd) == 2:
+                    for i, metric in enumerate(['Mean Band-Well Hausdorff Distance', 'Mean Band-Well HD95']):
+                        # NaN propagates, so images without wells (or bands) are left out of the mean
+                        record(metric, image_name, mname, (class_hd['Band'][i] + class_hd['Well'][i]) / 2)
 
-            for metric, value in zip(metrics_for_zip, [dice_score, dice_score_multi, tn, fp, fn, tp, precision, recall, f1, hausdorff_distance]):
+            for metric, value in zip(metrics_for_zip, [dice_score, dice_score_multi, tn, fp, fn, tp, precision, recall, f1, hausdorff_distance, hd95]):
                 record(metric, image_name, mname, value)
 
             # direct model plotting
