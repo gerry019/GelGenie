@@ -404,6 +404,7 @@ class TrainingHandler:
 
     def _to_device(self, batch):
         """Moves a batch's images (as float) and masks (as class indices) to the training device."""
+        self.device.free_unused_memory(batch['image'].shape)
         images = batch['image'].to(device=self.device.torch_device, dtype=torch.float32)
         masks = batch['mask'].to(device=self.device.torch_device, dtype=torch.long)
         return images, masks

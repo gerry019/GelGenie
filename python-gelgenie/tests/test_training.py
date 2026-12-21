@@ -12,6 +12,7 @@ import torch.nn.functional as F
 
 from conftest import synthetic_mask
 from gelgenie.segmentation.evaluation.predict import unpad_slices
+from gelgenie.segmentation.training.devices import TrainingDevice
 from gelgenie.segmentation.training.losses import dice_loss
 from gelgenie.segmentation.training import environment_setup as es
 
@@ -247,3 +248,17 @@ def test_one_epoch_on_a_stand_in_tpu(make_gel_set, tmp_path, fake_tpu):
     assert fake_tpu['sync'] == batches  # once per training step and per validation batch
     assert fake_tpu['save'] == 1
     assert (tmp_path / 'runs' / 'run' / 'checkpoints' / 'checkpoint_epoch_1.pth').exists()
+
+
+def test_mps_memory_is_only_released_for_a_new_batch_shape_when_much_is_in_use(monkeypatch):
+    device, released, in_use = TrainingDevice('cpu'), [], [90]
+    device.kind = 'mps'
+    monkeypatch.setattr(torch.mps, 'driver_allocated_memory', lambda: in_use[0])
+    monkeypatch.setattr(torch.mps, 'recommended_max_memory', lambda: 120)
+    monkeypatch.setattr(torch.mps, 'empty_cache', lambda: released.append(True))
+    device.free_unused_memory((2, 1, 64, 64))
+    device.free_unused_memory((2, 1, 64, 64))  # same shape: its memory is reused
+    assert len(released) == 1
+    in_use[0] = 10
+    device.free_unused_memory((2, 1, 32, 32))
+    assert len(released) == 1

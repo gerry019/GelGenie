@@ -60,6 +60,7 @@ class TrainingDevice:
         self.xla = _import_xla() if kind == 'xla' else None
         self.torch_device = self.xla.device() if kind == 'xla' else torch.device(kind)
         self.mixed_precision = (kind == 'cuda' and mixed_precision) or kind == 'xla'
+        self._last_shape = None  # of the previous batch, see free_unused_memory
         self.grad_scaler = torch.amp.GradScaler('cuda') if (kind == 'cuda' and mixed_precision) else None
 
     def __str__(self):
@@ -85,6 +86,17 @@ class TrainingDevice:
             loss.backward()
             optimizer.step()
         self.sync()
+
+    def free_unused_memory(self, batch_shape):
+        """
+        MPS keeps the memory it used for each batch shape.  With many shapes (e.g. smart batching) this fills the Mac's
+        memory and training stalls, so it is released when the shape changes and a third of the memory is in use.
+        Call before each batch.  Does nothing on other devices.
+        """
+        if self.kind == 'mps' and batch_shape != self._last_shape:
+            if torch.mps.driver_allocated_memory() > torch.mps.recommended_max_memory() / 3:
+                torch.mps.empty_cache()
+            self._last_shape = batch_shape
 
     def sync(self):
         """TPUs build up a graph lazily: this runs it.  Does nothing on other devices."""
