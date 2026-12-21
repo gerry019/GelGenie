@@ -47,7 +47,8 @@ Package root is `python-gelgenie/gelgenie/`, split into:
   - `networks/` — U-Net / MONAI model gateways (`model_configure`).
   - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep.
   - `training/` — `core_training.py` (`TrainingHandler`), setup helpers, and a large
-    `config_files/` tree of TOML configs.
+    `config_files/` tree of TOML configs (`defaults/`, and `training_configs/` with `nat_comms_2025_configs/` and
+    the new `three_class_2027/`; `Aug23`/`Nov23`/`expired` are 2023 prototyping configs, not shipped).
   - `evaluation/` — inference/eval (`core_functions.py`), the standalone lane pipelines
     (`quantitative_analysis_well_guided.py`, `quantitative_analysis_well_independent.py`), and the
     `quick_seg` CLI.
@@ -86,7 +87,9 @@ are in `tests/README.md`: tests write only to `tmp_path`, never import modules w
 
 **Training is TOML-config-driven.** Configs live under `segmentation/training/config_files/`.
 Parameters are merged in priority order: **CLI flags > `--parameter_config` > `--user_default_config`
-> `global_defaults.toml`**. Note the paper configs contain hardcoded EDDIE-cluster absolute paths.
+> `global_defaults.toml`**. Sections are merged key by key (`environment_setup.merge_configs`). The paper configs
+(`nat_comms_2025_configs/`) contain hardcoded EDDIE-cluster absolute paths; training has no other EDDIE-specific
+settings (the batch tools are in `legacy/eddie/`).
 
 ## Java component (`qupath-gelgenie/`)
 
