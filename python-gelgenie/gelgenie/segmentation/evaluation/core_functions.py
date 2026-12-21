@@ -26,6 +26,7 @@ import numpy as np
 import itertools
 from collections import defaultdict
 import pandas as pd
+from rich import print as rprint
 from sklearn.metrics import confusion_matrix
 from PIL import Image
 
@@ -80,6 +81,19 @@ def model_multi_augment_predict_and_process(model, image):
     ordered_mask = one_hot.numpy().squeeze()
 
     return mask, ordered_mask, conf_map
+
+
+def classical_methods_allowed(models, num_classes=2):
+    """
+    Watershed and multi-Otsu only separate bands from background, so they are only compared on 2-class (band)
+    evaluations.  Returns False, with a warning, if the masks or any model have more than 2 classes.
+    """
+    model_classes = [getattr(m, 'n_classes', 2) for m in models]
+    if num_classes > 2 or any(c > 2 for c in model_classes):
+        rprint('[bold yellow]Classical methods (watershed, multi-Otsu) only segment bands, so they are switched off '
+               'for multi-class evaluations.[/bold yellow]')
+        return False
+    return True
 
 
 def symmetric_hausdorff(boundary_a, boundary_b, image_shape):
@@ -368,6 +382,7 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
     :param multi_augment: Set to true to perform test-time augmentation
     :param images_per_row: Number of images to plot per row in the output comparison figure
     :param run_classical_techniques: Set to true to also run watershed and multiotsu segmentation apart from selected models
+     (band-only: ignored for multi-class masks or models)
     :param nnunet_models_and_folders: List of tuples containing (model name, folder location) for pre-computed nnunet results on the same dataset
     :param map_pixel_colour: Colour to use for positive pixels in the output segmentation map (tuple, RGB)
     :param image_names: List of image paths to process (default None processes every image in input_folder)
@@ -379,7 +394,7 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
     dataloader = DataLoader(dataset, shuffle=False, batch_size=1, num_workers=0, pin_memory=True)
 
     models, model_names = list(models), list(model_names)  # extended below; leave the caller's lists untouched
-    if run_classical_techniques:
+    if run_classical_techniques and classical_methods_allowed(models, num_classes):
         models.extend(['watershed', 'multiotsu'])
         model_names.extend(['watershed', 'multiotsu'])
 
@@ -466,8 +481,8 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
                 if confidence_map is not None:
                     confidence_map = confidence_map[pad_h1:-pad_h2, pad_w1:-pad_w2]
 
-            # classes this method outputs: 2 for classical methods, nnU-Net and 2-class models, which are scored
-            # against the foreground (bands and wells merged) rather than the full ground truth
+            # classes this method outputs: 2-class outputs (e.g. a 2-class model or nnU-Net run on 3-class masks) are
+            # scored against the foreground (bands and wells merged) rather than the full ground truth
             method_classes = torch_one_hot.shape[1]
             method_gt = gt_mask.long() if method_classes > 2 else (gt_mask > 0).long()
             gt_one_hot = F.one_hot(method_gt, method_classes).permute(0, 3, 1, 2).float()
@@ -637,6 +652,7 @@ def segment_and_plot(models, model_names, input_folder, output_folder, minmax_no
     :param multi_augment: Set to true to perform test-time augmentation
     :param images_per_row: Number of images to plot per row in the output comparison figure
     :param run_classical_techniques: Set to true to also run watershed and multiotsu segmentation apart from selected models
+     (band-only: ignored for multi-class masks or models)
     :param nnunet_models_and_folders: List of tuples containing (model name, folder location) for pre-computed nnunet results on the same dataset
     :param map_pixel_colour: Colour to use for positive pixels in the output segmentation map (tuple, RGB)
     :param image_names: List of image paths to process (default None processes every image in input_folder)
@@ -648,7 +664,7 @@ def segment_and_plot(models, model_names, input_folder, output_folder, minmax_no
     dataloader = DataLoader(dataset, shuffle=False, batch_size=1, num_workers=0, pin_memory=True)
 
     models, model_names = list(models), list(model_names)  # extended below; leave the caller's lists untouched
-    if run_classical_techniques:
+    if run_classical_techniques and classical_methods_allowed(models):
         models.extend(['watershed', 'multiotsu'])
         model_names.extend(['watershed', 'multiotsu'])
 

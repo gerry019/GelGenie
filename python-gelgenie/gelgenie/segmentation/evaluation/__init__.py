@@ -54,7 +54,8 @@ def model_eval_load(exp_folder, eval_epoch):
 @click.option('--mask_folder', default=None,
               help='Path to ground truth mask data corresponding to input images.')
 @click.option('--classical_analysis', is_flag=True,
-              help='Set this flag to also run classical analyses for comparison purposes.')
+              help='Set this flag to also run classical analyses (watershed, multi-Otsu) for comparison purposes. '
+                   'They only segment bands, so they are skipped for multi-class (e.g. band + well) models.')
 @click.option('--band_colour', default=None, type=(int, int, int), # For pixel map output
               help='Colour to use for bands in segmentation map. Default is brown/golden (163, 106, 13).')
 @click.option('--well_colour', default=None, type=(int, int, int), # For pixel map output

@@ -62,15 +62,34 @@ def test_quantitation_with_perfect_model(make_gel_set, tmp_path, num_classes):
         assert (output / 'model' / f'{name}_confidence_map.tif').exists()
 
 
-@pytest.mark.parametrize('num_classes', [2, 3])
-def test_quantitation_alongside_classical_methods(make_gel_set, tmp_path, num_classes):
-    image_dir, mask_dir, _ = make_gel_set(num_classes=num_classes, noise=0.03)
+def test_quantitation_alongside_classical_methods(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(num_classes=2, noise=0.03)
     output = tmp_path / 'out'
-    segment_and_quantitate([ThresholdModel(num_classes)], ['model'], str(image_dir), str(mask_dir), str(output),
-                           run_classical_techniques=True, num_classes=num_classes)
+    segment_and_quantitate([ThresholdModel(2)], ['model'], str(image_dir), str(mask_dir), str(output),
+                           run_classical_techniques=True, num_classes=2)
     table = pd.read_csv(output / 'metrics' / 'Foreground Dice Score.csv', index_col='Image')
     assert list(table.columns) == ['model', 'watershed', 'multiotsu']
     assert table.loc['mean', 'model'] == pytest.approx(1.0, abs=1e-4)
+
+
+@pytest.mark.parametrize('mask_classes, model_classes', [(3, 3), (2, 3), (3, 2)])
+def test_classical_methods_are_skipped_for_multiclass_quantitation(make_gel_set, tmp_path, mask_classes,
+                                                                    model_classes):
+    """Watershed and multi-Otsu only find bands, so they are never compared on band + well evaluations."""
+    image_dir, mask_dir, _ = make_gel_set(num_classes=mask_classes, n=1)
+    output = tmp_path / 'out'
+    segment_and_quantitate([ThresholdModel(model_classes)], ['model'], str(image_dir), str(mask_dir), str(output),
+                           run_classical_techniques=True, num_classes=mask_classes)
+    table = pd.read_csv(output / 'metrics' / 'Foreground Dice Score.csv', index_col='Image')
+    assert list(table.columns) == ['model']
+    assert not (output / 'watershed').exists() and not (output / 'multiotsu').exists()
+
+
+def test_classical_methods_are_skipped_for_multiclass_plotting(make_gel_set, tmp_path):
+    image_dir, _, _ = make_gel_set(num_classes=3, n=1)
+    output = tmp_path / 'out'
+    segment_and_plot([ThresholdModel(3)], ['model'], str(image_dir), str(output), run_classical_techniques=True)
+    assert not (output / 'watershed').exists() and not (output / 'multiotsu').exists()
 
 
 class EmptyModel(ThresholdModel):
