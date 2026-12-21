@@ -21,6 +21,8 @@ from matplotlib.patches import Patch
 from PIL import Image
 from skimage.measure import label, regionprops_table
 
+from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
+
 DEFAULT_BAND_COLOUR = (163, 106, 13)
 DEFAULT_WELL_COLOUR = (0, 255, 0)
 ERROR_COLOURS = {
@@ -115,7 +117,7 @@ def save_label_maps(folder, image_name, labels, confidence=None, colours=None, c
         confidence: green > 0.8, yellow > 0.5, red otherwise).
     """
     colours = colours or class_colours()
-    os.makedirs(folder, exist_ok=True)
+    create_dir_if_empty(folder)
     tifffile.imwrite(os.path.join(folder, f'{image_name}_raw_mask.tif'), labels.astype(np.uint8))
 
     rgba = np.zeros((*labels.shape, 4), dtype=np.uint8)

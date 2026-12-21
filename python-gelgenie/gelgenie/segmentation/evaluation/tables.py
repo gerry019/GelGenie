@@ -18,6 +18,7 @@ import os
 import numpy as np
 import pandas as pd
 
+from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
 from gelgenie.segmentation.metrics.segmentation_metrics import GROUP_TITLES, GROUPS, METRIC_TITLES, SUMMARY_METRICS
 
 
@@ -80,7 +81,7 @@ def write_group_tables(metrics_folder, group, rows, methods=None):
     :return: the per-image DataFrame
     """
     folder = os.path.join(metrics_folder, group)
-    os.makedirs(folder, exist_ok=True)
+    create_dir_if_empty(folder)
     table = pd.DataFrame(rows)
     table.to_csv(os.path.join(folder, 'per_image.csv'), index=False)
     summarise(table).to_csv(os.path.join(folder, 'summary.csv'), index=False)

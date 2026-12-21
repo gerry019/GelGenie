@@ -8,6 +8,8 @@ import time
 
 import toml
 
+from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
+
 
 def prepare_run_folder(output_root, run_name, overwrite=False):
     """
@@ -18,7 +20,7 @@ def prepare_run_folder(output_root, run_name, overwrite=False):
     if os.path.isdir(folder) and os.listdir(folder) and not overwrite:
         raise FileExistsError(f'Run folder {folder} already exists and is not empty: pick a new run name or allow '
                               f'overwriting.')
-    os.makedirs(folder, exist_ok=True)
+    create_dir_if_empty(folder)
     return folder
 
 

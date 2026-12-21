@@ -29,13 +29,12 @@ def create_summary_table(title, columns, col_colors, data):
 
 def create_dir_if_empty(*directories):
     """
-    Creates a directory if it doesn't exist.
-    :param directories: Single filepath or list of filepaths.
+    Creates each directory (and any missing parents) if it doesn't exist yet.
+    :param directories: One or more folder paths.
     :return: None
     """
     for directory in directories:
-        if not os.path.exists(directory):
-            os.makedirs(directory)
+        os.makedirs(directory, exist_ok=True)
 
 
 def extract_image_names_from_folder(folder, sorted=True, recursive=False):

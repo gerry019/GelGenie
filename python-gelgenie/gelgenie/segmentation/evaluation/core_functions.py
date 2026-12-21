@@ -40,6 +40,7 @@ from gelgenie.segmentation.evaluation.predict import predict, unpad_slices
 from gelgenie.segmentation.evaluation.run_folder import write_run_info
 from gelgenie.segmentation.evaluation.tables import comparison_markdown, write_group_tables
 from gelgenie.segmentation.evaluation.test_sets import gel_sets_from_folders
+from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
 from gelgenie.segmentation.helper_functions.segments import KNOWN_SEGMENTS, to_model_labels, to_shared_labels
 from gelgenie.segmentation.metrics.segmentation_metrics import GROUPS, score_image
 from gelgenie.segmentation.plotting.evaluation_figures import (DEFAULT_BAND_COLOUR, DEFAULT_WELL_COLOUR,
@@ -97,7 +98,7 @@ def _load_gel_set(gel_set, preprocessing, percentile_norm, with_masks):
 def _model_output_folder(output_folder, method, set_folder, image_name):
     """Creates and returns per_model/<method>/<dataset>/<image>/."""
     folder = os.path.join(output_folder, 'per_model', method.label, set_folder, image_name)
-    os.makedirs(folder, exist_ok=True)
+    create_dir_if_empty(folder)
     return folder
 
 
@@ -114,7 +115,7 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
     :return: {metric group: list of per-image rows} (empty without score)
     """
     device, colours, preprocessing = _prepare(methods, device, colours, minmax_norm)
-    os.makedirs(output_folder, exist_ok=True)
+    create_dir_if_empty(output_folder)
     rows, images = defaultdict(list), []
 
     for gel_set in gel_sets:
@@ -154,7 +155,7 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
                     panels.append((_panel_title(method, scores), prediction.labels, method_gt))
             if figures:
                 figure_folder = os.path.join(output_folder, 'figures', set_folder)
-                os.makedirs(figure_folder, exist_ok=True)
+                create_dir_if_empty(figure_folder)
                 save_comparison_figure(os.path.join(figure_folder, f'{name}.png'), f'{gel_set.name} / {name}',
                                        display_stretch(gray), panels, gt, colours)
 
