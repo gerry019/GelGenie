@@ -112,3 +112,18 @@ def test_split_training_dataset_can_be_enabled():
     del config['data']['dir_val_img'], config['data']['dir_val_mask']
     config['data']['split_training_dataset'] = True
     es.environment_checks(es.apply_defaults(config))
+
+
+@pytest.mark.parametrize('classes', [2, 3])
+def test_class_loss_weight_damper_defaults_to_one_value_per_class(classes):
+    config = minimal_config()
+    config['model']['classes'] = classes
+    params = es.apply_defaults(config)
+    es.environment_checks(params)
+    assert params['training']['class_loss_weight_damper'] == [1.0] * classes
+
+
+def test_class_loss_weight_damper_of_the_wrong_length_raises():
+    params = es.apply_defaults(minimal_config(class_loss_weight_damper=[1.0, 0.5]))  # 3-class model
+    with pytest.raises(RuntimeError, match='class_loss_weight_damper'):
+        es.environment_checks(params)

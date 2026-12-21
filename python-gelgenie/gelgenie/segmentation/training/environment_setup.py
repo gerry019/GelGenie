@@ -85,6 +85,8 @@ def apply_defaults(params):
     """
     new_params = merge_configs(global_default_config, params)
     _check_defined(new_params)
+    # the damper needs one value per class, so its default depends on the number of classes
+    new_params['training'].setdefault('class_loss_weight_damper', [1.0] * new_params['model']['classes'])
     return new_params
 
 
@@ -108,6 +110,11 @@ def environment_checks(params):
     elif 'dir_val_img' not in data or 'dir_val_mask' not in data:
         # an empty list is allowed, and trains without a validation set
         raise RuntimeError('Need to specify validation input/mask folders or enable training dataset split')
+
+    damper = params['training']['class_loss_weight_damper']
+    if len(damper) != params['model']['classes']:
+        raise RuntimeError(f'class_loss_weight_damper has {len(damper)} values, but the model has '
+                           f'{params["model"]["classes"]} classes: give one value per class.')
 
     # Alerts user if GPU is selected but is unavailable, and automatically switches to CPU
     if params['processing']['device'].lower() == "gpu":

@@ -28,7 +28,7 @@ in_channels = 1 # Number of input channels
 loss = ['dice', 'crossentropy']
 loss_component_weighting = [1, 1]
 class_loss_weighting = false
-class_loss_weight_damper = [1.0, 1.0]
+# class_loss_weight_damper: one multiplier per class for the class weights; defaults to 1.0 for every class
 lr = 1e-5       # learning rate
 epochs = 10     # Number of epochs to run
 grad_scaler = false     # Use mixed precision for faster training
