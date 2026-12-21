@@ -51,7 +51,8 @@ Package root is `python-gelgenie/gelgenie/`, split into:
     the new `three_class_2027/`).
   - `evaluation/` — the evaluation library and the `quick_seg` CLI (`__init__.py`). `core_functions.py` has the
     pipelines: `evaluate()` (scores, figures, tables) and `segment()` (no masks). The older
-    `segment_and_quantitate` / `segment_and_plot` interface is kept for the paper scripts. Each model's label and
+    `segment_and_quantitate` / `segment_and_plot` interface is deprecated and lives in `legacy_paper_functions.py`,
+    only for the paper scripts. Each model's label and
     confidence maps are only saved with `model_outputs=True` (`quick_seg --model_outputs`), one folder per gel:
     `per_model/<model>/<dataset>/<gel>/`. The simplest `quick_seg` use is in the README (Quick start). The building blocks are
     `models.py` (`Method`, `load_model`, classical and precomputed methods), `test_sets.py` (`GelSet`,
@@ -62,11 +63,11 @@ Package root is `python-gelgenie/gelgenie/`, split into:
     training).
   - `plotting/`: `evaluation_figures.py` (overlays, error maps, label and confidence maps) and `training_figures.py`
     (metric curves, example validation segmentations).
-  - `lane_analysis/`: the standalone lane pipelines (`quantitative_analysis_well_guided.py`,
-    `quantitative_analysis_well_independent.py`).
+  - `lane_analysis/`: organises segmented bands into lanes and estimates sizes from a ladder. `lanes.py` finds lanes from
+    wells or from band positions, `ladder.py` does the sizes, `reports.py` the outputs, `run_lane_analysis.py` is the CLI.
   - `helper_functions/`: `segments.py` (what a model segments, see below), `training_logs.py` (logs, `best` epochs),
-    `general_functions.py` (image listing, folders, rich tables; imported by many paper scripts, so keep it in place).
-  - `checkpoint_handling/` (2→3-class transfer-learning scripts).
+    `two_three_class_model_converter.py` (2→3-class transfer learning), `general_functions.py` (image listing, folders,
+    rich tables; imported by many paper scripts, so keep it in place).
 - **`model_packaging/`** — `export_model` CLI (TorchScript/ONNX for QuPath) and `bioimage_io/`
   (BioImage.IO/DeepImageJ packaging + ImageJ macros). Export is due a review alongside the QuPath side.
 - **`legacy/`** — reference-only code, **excluded from the installed package** (`pyproject.toml`) and not
@@ -200,7 +201,7 @@ Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Both components take 
   and precision is NaN without predictions. Means skip NaN and report n. Training validation keeps its own eps convention
   (an empty class scores 1), so old logs stay comparable.
 - **Python:** dataloaders, augmentations, training metrics (per-class Dice), visualisation, and the
-  lane pipelines (`quantitative_analysis_well_*.py`) support 3 classes.
+  lane analysis support 3 classes.
 - **Java — works:** the **DJL/TorchScript** inference path splits the output into separate
   **"Gel Band"** and **"Well"** annotation classes (distinct colours; `BandID` vs `WellID`).
 - **Java — lanes:** `BandSorter.LabelBands` runs after every detection. It anchors lanes to wells when there are any and
@@ -237,9 +238,8 @@ Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Both components take 
 ## Known issues (confirmed; don't rediscover)
 
 **Python**
-- `segmentation/lane_analysis/quantitative_analysis_well_*.py`: prompt with `input()` for the ladder lane and
-  sizes unless `--non_interactive` is passed; the two scripts duplicate most of their code. The well-guided
-  one clusters **one well per lane**; the well-independent one uses DBSCAN on band x-centroids.
+- `segmentation/lane_analysis`: with wells, bands outside every well's lane are not measured (only counted in the report);
+  the QuPath `BandSorter` groups them into extra lanes instead.
 - Regenerating the paper's evaluation runs (`figures_and_plots/nat_comms_2025_figures/*_eval.py`) now writes the new
   output layout (`metrics/<group>/...`). The plotting scripts that read the old per-metric CSVs
   (`metrics/<metric>.csv`) still work on the old run folders, but not on new ones.

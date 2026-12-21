@@ -35,9 +35,8 @@ The `gelgenie` package is organized as follows:
     - `evaluation`: Contains functions for model inference and evaluation, along with comparisons with classical methods.
     - `metrics`: Segmentation metrics for evaluation (Dice, precision, recall, Hausdorff distances) and the Dice scores logged during training.
     - `plotting`: Figures saved during evaluation (overlays, error maps, confidence maps) and training (metric curves, example segmentations).
-    - `lane_analysis`: The well-guided and well-independent post-segmentation lane analysis pipelines (`quantitative_analysis_well_guided.py` and `quantitative_analysis_well_independent.py`).
-    - `helper_functions`: Shared helpers: what a model segments (`segments.py`), training logs and epoch selection (`training_logs.py`) and general file utilities.
-    - `checkpoint_handling`: Contains scripts for inspecting a two-class checkpoint and converting it into a three-class model for transfer learning.
+    - `lane_analysis`: Organises segmented bands into lanes (from the wells or from the band positions) and estimates their sizes from a ladder (`run_lane_analysis.py`).
+    - `helper_functions`: Shared helpers: what a model segments (`segments.py`), training logs and epoch selection (`training_logs.py`), converting a two-class checkpoint into a three-class model for transfer learning (`two_three_class_model_converter.py`) and general file utilities.
 - `model_packaging` contains model exporters: TorchScript and ONNX conversion for the GelGenie QuPath extension (the `export_model` command) and BioImage.IO packaging for ImageJ/DeepImageJ (`bioimage_io`).
 - `legacy` contains older code kept for reference only and not installed with the package: dataset preparation scripts, EDDIE cluster tools, nnU-Net scripts and early scratch notebooks.  Several of these scripts move or overwrite files as soon as they are run, so read them before using them (see `legacy/README.md`).
 
@@ -81,19 +80,18 @@ Full usage of the training system can be seen in the `gelgenie/segmentation/rout
 
 **Fine-tuning:** also set `fine_tune = true` to start a new training stage from the checkpoint.  The training logs record the stage of each epoch, so fine-tuning epochs can be told apart from those of the starting model.
 
-**Transfer learning from a two-class checkpoint:** a two-class model has two output channels, so its checkpoint must first be converted using the scripts in `gelgenie/segmentation/checkpoint_handling`:
+**Transfer learning from a two-class checkpoint:** a two-class model has two output channels, so its checkpoint must first be converted using `gelgenie/segmentation/helper_functions/two_three_class_model_converter.py`:
 
 1. Download a two-class checkpoint (`.pth`) from Hugging Face: [GelGenie-Universal-Dec-2023](https://huggingface.co/mattaq/GelGenie-Universal-Dec-2023) (epoch 579) or [GelGenie-Universal-FineTune-May-2024](https://huggingface.co/mattaq/GelGenie-Universal-FineTune-May-2024) (epoch 590).
-2. Optionally, run `python checkpoint_inspection.py --checkpoint path/to/checkpoint.pth` to list which layers will be transferred and which will be randomly initialised.  Nothing is saved.
-3. Run the conversion, naming the output `checkpoint_epoch_<epoch>.pth`:
+2. Run the conversion, naming the output `checkpoint_epoch_<epoch>.pth`:
 
     ```bash
-    python checkpoint_conversion.py --checkpoint path/to/checkpoint.pth --output path/to/checkpoint_epoch_579.pth
+    python two_three_class_model_converter.py --checkpoint path/to/checkpoint.pth --output path/to/checkpoint_epoch_579.pth
     ```
 
-    All layers with matching names and shapes are transferred; the final segmentation layer is randomly initialised, and new optimizer and scheduler states are created.  The defaults match the GelGenie U-Nets (`smp_unet` with a `resnet18` encoder) and three output classes; run with `--help` for the other options.
-4. Place the converted file in `<base_dir>/<experiment_name>/checkpoints`.
-5. In the config, set `classes = 3`, `load_checkpoint` to the epoch number, `fine_tune = true` and `epochs` to the final epoch.  Then run `gelseg_train --parameter_config path/to/config.toml`.
+    All layers with matching names and shapes are transferred; the final segmentation layer is randomly initialised.  Training creates a new optimizer and scheduler from its config.  Leave out `--output` to only list which layers would be transferred.  The defaults match the GelGenie U-Nets (`smp_unet` with a `resnet18` encoder) and three output classes; run with `--help` for the other options.
+3. Place the converted file in `<base_dir>/<experiment_name>/checkpoints`.
+4. In the config, set `model_name` and `encoder_name` to those of the checkpoint (`smp_unet` and `resnet18` for the models above), `classes = 3`, `load_checkpoint` to the epoch number, `fine_tune = true` and `epochs` to the final epoch.  Then run `gelseg_train --parameter_config path/to/config.toml`.
 
 ## Evaluating a Model
 
@@ -138,69 +136,54 @@ Each `per_model/<model>/<dataset>/<gel>/` folder holds:
 
 ### From a Python script
 
-During training, the model will be tested on the validation set several times.  However, to run ad-hoc inference on a pre-trained model you can use the evaluation functions directly in a separate script (or the CLI function above).  An example of how to use these functions is as follows:
+The same pipelines can be run from Python.  `evaluate` scores the models against ground-truth masks; `segment` only segments, for gels without masks:
 
 ```python
-from os.path import join
-from gelgenie.segmentation.evaluation.core_functions import segment_and_plot, segment_and_quantitate
-from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
-from gelgenie.segmentation.evaluation import model_eval_load
+from gelgenie.segmentation.evaluation.core_functions import evaluate, segment
+from gelgenie.segmentation.evaluation.models import load_model
+from gelgenie.segmentation.evaluation.test_sets import gel_sets_from_folders
 
-# replace all file paths with your own
-output_folder = '/Users/matt/Desktop/scratch_test'
-model_folder = 'Automatic_Gel_Analyzer/segmentation_models/December 2023'
-input_folder = ['Automatic_Gel_Analyzer/data/processed_gels/maximal_set/matthew_gels/test_images']
-mask_folder = ['Automatic_Gel_Analyzer/data/processed_gels/maximal_set/matthew_gels/test_masks'] # if no masks are available, use the segment_and_plot function instead of segment_and_quantitate
+models = [load_model('path/to/model_folder', 'best', label='my_model')]  # an experiment folder and an epoch
+gels = gel_sets_from_folders('path/to/test_images', 'path/to/test_masks')  # leave out the masks for segment()
 
-run_quant_analysis = True # runs a full quantitation analysis on the input if set to True
-classical_analysis = False # set to true to also run watershed/multi-Otsu segmentation on the input
-multi_augment = False  # set to true to perform test-time augmentation
-
-model_and_epoch = [('unet_dec_21_finetune', '590')]
-
-experiment_names, eval_epochs = zip(*model_and_epoch)
-
-models = []
-
-for experiment, eval_epoch in zip(experiment_names, eval_epochs):
-    exp_folder = join(model_folder, experiment)
-    model = model_eval_load(exp_folder, eval_epoch)
-    models.append(model)
-
-create_dir_if_empty(output_folder)
-
-if run_quant_analysis: # runs evaluation and generates metrics
-    segment_and_quantitate(models, list(experiment_names), input_folder, mask_folder, output_folder,
-                           multi_augment=multi_augment, run_classical_techniques=classical_analysis,
-                           model_outputs=True)
-else: # just runs model inference
-    segment_and_plot(models, list(experiment_names), input_folder, output_folder, multi_augment=multi_augment,
-                     run_classical_techniques=classical_analysis, model_outputs=True)
+evaluate(models, gels, 'path/to/output', device='mps', model_outputs=True)  # scores, figures and tables
+# segment(models, gels, 'path/to/output', device='mps')                     # figures only
 ```
 
-The outputs are as described above (`model_outputs=True` is the `--model_outputs` flag).  Both functions support band-only, well-only and band + well models.  Additional preprocessing options are available through the `minmax_norm`, `percentile_norm` and `invert_images` arguments.  For new comparison scripts, the building blocks in `gelgenie/segmentation/evaluation/` (`models.py`, `test_sets.py`, `core_functions.evaluate`) are simpler to combine; `gelgenie/scripts/gertrude_thesis_regen_results.py` is an example.
+Both write the output folder described above (`model_outputs=True` is the `--model_outputs` flag) and support band-only, well-only and band + well models.  Several models can be compared by listing them, and `select_gel_sets` picks whole test sets from a data folder (as `quick_seg --data_root --test_set` does).  Other options include test-time augmentation (`tta`), `percentile_norm`, `minmax_norm` and inverted images (`gel_sets_from_folders(..., invert=True)`).
+
+Two complete examples are in `gelgenie/scripts/`: `gertrude_thesis_regen_results.py` compares several models on a test set, and `gertrude_thesis_with_lane_analysis.py` follows the same evaluation with a lane analysis of every gel.
+
+The scripts that produced the paper's results use an older interface, `segment_and_quantitate` and `segment_and_plot` (in `evaluation/legacy_paper_functions.py`).  It is deprecated and kept only so those scripts still run.
 
 ## Post-Segmentation Analysis
 
-Two post-segmentation analysis pipelines are provided in `gelgenie/segmentation/lane_analysis`:
+`gelgenie/segmentation/lane_analysis/run_lane_analysis.py` organises the bands of segmented gels into lanes, measures how far each band migrated and estimates its size from a ladder lane.  Point it at a folder of label maps, such as the output of `quick_seg --model_outputs` (subfolders are searched too):
 
-- `quantitative_analysis_well_guided.py` uses predicted well and band positions to organise bands into lanes. It requires three-class masks (background = 0, bands = 1, wells = 2).
-- `quantitative_analysis_well_independent.py` organises bands into lanes from band positions alone. It accepts both two-class and three-class masks (wells are ignored).
-
-Both pipelines calculate migration distances and molecular size or mass estimates, and can be run from the `gelgenie/segmentation/lane_analysis` directory:
-
-```
-python quantitative_analysis_well_guided.py --masks_folder path/to/masks --output_folder path/to/results
-python quantitative_analysis_well_independent.py --input_folder path/to/masks --output_folder path/to/results
+```bash
+python run_lane_analysis.py --input_folder path/to/per_model --output_folder path/to/results
 ```
 
-`quick_seg --model_outputs` saves each gel's masks in its own folder, so point the pipelines at `per_model/<model>/<dataset>/` and add `--mask_pattern "*/*_raw_mask.tif"`.
+**Finding lanes:** by default (`--lanes auto`), gels with wells use the wells and all others use the band positions.
 
-Confidence maps are used automatically when available, provided their filenames match the masks with `_raw_mask.tif` replaced by `_confidence_map.tif`. Area and confidence filtering are applied by default and can be disabled with `--no_area_filter` and `--no_confidence_filter`. A different mask filename pattern can be supplied with `--mask_pattern`, although confidence maps are then not detected automatically.
+- `--lanes wells`: each well starts a lane running straight down to the next well below it, or to the bottom of the gel.  Migration is measured from the well.  Bands outside these lanes are not measured; the report gives their number.
+- `--lanes bands`: bands at a similar horizontal position form a lane, with a fitted (possibly tilted) axis.  Wells are ignored and migration is measured from the top of the image.
 
-By default, the lane with the most bands is proposed as the ladder and the user is prompted to confirm it and enter the ladder sizes. Prompts can be disabled with `--non_interactive`, in which case the ladder sizes must be supplied with `--ladder_sizes` (e.g. `--ladder_sizes "1000,750,500,250"`).
+**Ladder:** the script shows the numbered lanes, proposes the lane with the most bands as the ladder, and asks for its sizes.  Several ladder lanes can be used.  For runs without prompts, use `--non_interactive --ladder_sizes "1000,750,500,250"`.  Gels without a usable ladder still get migration distances, but no sizes.  Sizes are never extrapolated beyond the ladder's range.
 
-Each successfully analysed gel produces a visualisation, a text report and a migration-measurement CSV, together with run logs and a summary log.
+**Filters:** very small bands and wells are removed, as are those with a mean confidence below 0.8 if there is a confidence map (`<gel>_confidence_map.tif` next to `<gel>_raw_mask.tif`).  Turn the filters off with `--no_area_filter` and `--no_confidence_filter`.  Label maps with other names can be selected with `--mask_pattern`.
+
+Each gel gets a figure (`<gel>_lanes.png`), a table of its bands (`<gel>_distances.csv`) and a text report (`<gel>_report.txt`), in the same subfolders as the input.  `analysis_log.txt` lists how each gel went.
+
+The same analysis can be run on one gel from Python:
+
+```python
+from gelgenie.segmentation.lane_analysis.run_lane_analysis import analyse_gel
+
+lanes, table, notes = analyse_gel('path/to/gel_raw_mask.tif', 'path/to/results', ladder_sizes=[1000, 750, 500, 250])
+```
+
+`lanes` holds the lanes and their bands, `table` is the band table (a pandas DataFrame) and `notes` explains any missing sizes.  Without `interactive=True`, the lane with the most bands is used as the ladder.
 
 ## CLI Commands
 
