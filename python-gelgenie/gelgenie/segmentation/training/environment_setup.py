@@ -13,6 +13,9 @@ global_default_config = toml.load(os.path.join(defaults_folder,
                                                'global_defaults.toml'))
 
 
+# settings with no global default (their absence means something), and the config section they belong to
+settings_without_defaults = {'dir_val_img': 'data', 'dir_val_mask': 'data'}
+
 user_default_configs = {'matthew': 'MA_default.toml'}
 
 
@@ -40,6 +43,8 @@ def cli_sort_and_classify(params):
             continue
         sections = [root_key for root_key, root_content in global_default_config.items()
                     if isinstance(root_content, dict) and key in root_content]
+        if key in settings_without_defaults:
+            sections = [settings_without_defaults[key]]
         if not sections:
             raise RuntimeError(f'CLI option {key} does not match any setting in the global defaults.')
         sorted_params.setdefault(sections[0], {})[key] = val
@@ -95,13 +100,14 @@ def environment_checks(params):
     if 'dir_train_mask' not in params['data'] or 'dir_train_img' not in params['data']:
         raise RuntimeError('Need to specify training input and mask file paths')
 
-    if ('dir_val_mask' not in params['data'] or 'dir_val_img' not in params['data']) and params['data'][
-        'split_training_dataset'] is False:
+    data = params['data']
+    if data['split_training_dataset']:
+        if data.get('dir_val_img') or data.get('dir_val_mask'):
+            raise RuntimeError('Cannot both request a training dataset split and provide validation image/mask folders')
+        data['dir_val_img'], data['dir_val_mask'] = [], []  # the validation set is taken from the training folder
+    elif 'dir_val_img' not in data or 'dir_val_mask' not in data:
+        # an empty list is allowed, and trains without a validation set
         raise RuntimeError('Need to specify validation input/mask folders or enable training dataset split')
-
-    if ('dir_val_mask' in params['data'] or 'dir_val_img' in params['data']) and params['data'][
-        'split_training_dataset'] is True:
-        raise RuntimeError('Cannot both request a training dataset split and provide validation image/mask folders')
 
     # Alerts user if GPU is selected but is unavailable, and automatically switches to CPU
     if params['processing']['device'].lower() == "gpu":
