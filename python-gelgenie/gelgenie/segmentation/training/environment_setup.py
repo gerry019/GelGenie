@@ -91,14 +91,6 @@ def environment_checks(params):
         'split_training_dataset'] is True:
         raise RuntimeError('Cannot both request a training dataset split and provide validation image/mask folders')
 
-    # Checks if number of workers exceed available threads when using EDDIE, and if so fixes the issue
-    if params['processing']['base_hardware'] == "EDDIE" and params['processing']['device'] == "GPU":
-        if params['data']['num_workers'] > params['processing']['pe']:
-            params['data']['num_workers'] = params['processing']['pe']
-            rprint(f"[bold magenta]Number of workers ({params['data']['num_workers']}) specified exceeds "
-                   f"number of CPU cores ({params['processing']['pe']}),",
-                   "It has been lowered to match the requested core count.[/bold magenta]")
-
     # Alerts user if GPU is selected but is unavailable, and automatically switches to CPU
     if params['processing']['device'].lower() == "gpu":
         if not torch.cuda.is_available():

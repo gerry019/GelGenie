@@ -18,9 +18,8 @@ import os
               help='[Bool/String] Load model with specific epoch number from a .pth file in the model checkpoints folder')
 @click.option('--classes', type=click.INT, default=None, help='[int] Number of classes/probabilities per pixel')
 # processing params
-@click.option('--base_hardware', default=None, help='[String] Where the program is run [EDDIE/PC]')
+@click.option('--base_hardware', default=None, help='[String] Label for where training runs, saved with the run config')
 @click.option('--device', default=None, help='[String] Which processor is used [GPU/CPU]')
-@click.option('--pe', type=click.INT, default=None, help='[int] How many parallel environments (cores) needed')
 # training params
 @click.option('--epochs', type=click.INT, default=None, help='[int] Number of epochs desired')
 @click.option('--lr', type=click.FLOAT, default=None, help='[float] Learning Rate')

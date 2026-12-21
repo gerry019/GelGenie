@@ -2,9 +2,8 @@ experiment_name = "UNDEFINED_MODEL"  # configuration name
 base_dir = 'UNDEFINED'
 
 [processing]
-base_hardware = "UNDEFINED"   # Where the program is run [EDDIE/PC]
-device = "cpu"    # Which processor is used [GPU/CPU]
-pe = 1          # How many parallel environments (cores) needed
+base_hardware = "local"   # Label for where training runs, saved with the run config
+device = "cpu"    # Which processor is used [GPU/CPU/TPU]
 
 [data]
 n_channels = 1
