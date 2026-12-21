@@ -3,7 +3,7 @@ base_dir = 'UNDEFINED'
 
 [processing]
 base_hardware = "local"   # Label for where training runs, saved with the run config
-device = "cpu"    # Which processor is used [GPU/CPU/TPU]
+device = "cpu"    # Which processor is used [CPU/GPU/MPS/TPU]; GPU means CUDA, or Apple Silicon (MPS) if there is no CUDA
 
 [data]
 n_channels = 1
@@ -31,13 +31,17 @@ class_loss_weighting = false
 # class_loss_weight_damper: one multiplier per class for the class weights; defaults to 1.0 for every class
 lr = 1e-5       # learning rate
 epochs = 10     # Number of epochs to run
-grad_scaler = false     # Use mixed precision for faster training
-load_checkpoint = false    # Load model from a .pth file (Bool/Path)
+grad_scaler = false     # Use float16 mixed precision on CUDA GPUs (TPUs always use bfloat16)
+load_checkpoint = false    # Epoch number of a checkpoint in this experiment's checkpoints folder to start from (false: new run)
+fine_tune = false   # With load_checkpoint: start a new training stage (fine-tuning) instead of resuming the checkpoint's stage
+reset_optimizer = false   # With load_checkpoint: start with a fresh optimizer instead of the checkpoint's
 optimizer_type = 'adam' # Use adam optimizer
 scheduler_type = false  # No scheduler is used
 save_checkpoint = true # Whether model checkpoints are saved
 checkpoint_frequency = 1 # How often checkpoints are saved (per epoch)
-wandb_track = true # Whether to track training with wandb
+wandb_track = true # Whether to track training with wandb (skipped with a warning if wandb is not installed)
+wandb_project = 'gelgenie' # wandb project to log to
+wandb_entity = '' # wandb team/user to log to ('' = your default entity)
 model_cleanup_frequency = 0 # Every N epochs, delete all checkpoints except the 2 best and every 100th (0 keeps all)
-model_cleanup_metric = 'Dice Score' # use validation dice score to clean up by default
+model_cleanup_metric = 'Mean Band-Well Dice Score' # metric ranking this session's epochs for cleanup ('Loss' metrics: lower is better)
 restart_wandb = false # Whether to restart wandb run if continuing from a checkpoint

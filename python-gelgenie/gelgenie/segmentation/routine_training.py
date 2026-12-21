@@ -16,10 +16,14 @@ import os
 @click.option('--model_name', default=None, help='[String] Which model is used (e.g. smp_unet, smp_unetplusplus, monai_attunet)')
 @click.option('--load_checkpoint', default=None,
               help='[Bool/String] Load model with specific epoch number from a .pth file in the model checkpoints folder')
+@click.option('--fine_tune', type=click.BOOL, default=None,
+              help='[Bool] With --load_checkpoint: start a new training stage (fine-tuning), so its epochs can be '
+                   'told apart from those of the starting model')
 @click.option('--classes', type=click.INT, default=None, help='[int] Number of classes/probabilities per pixel')
 # processing params
 @click.option('--base_hardware', default=None, help='[String] Label for where training runs, saved with the run config')
-@click.option('--device', default=None, help='[String] Which processor is used [GPU/CPU]')
+@click.option('--device', default=None,
+              help='[String] Which processor is used [CPU/GPU/MPS/TPU]; GPU uses CUDA, or Apple Silicon if no CUDA')
 # training params
 @click.option('--epochs', type=click.INT, default=None, help='[int] Number of epochs desired')
 @click.option('--lr', type=click.FLOAT, default=None, help='[float] Learning Rate')
@@ -57,7 +61,6 @@ import os
 @click.option('--padding', type=click.BOOL, default=None, help='[Bool] Whether padding is applied to training images')
 def segmentation_network_trainer(parameter_config, user_default_config, **kwargs):
     import toml
-    from os.path import join
     from gelgenie.segmentation.training.environment_setup import get_user_config, \
         cli_sort_and_classify, merge_configs, apply_defaults, environment_checks
     from gelgenie.segmentation.training.core_training import TrainingHandler
@@ -73,24 +76,13 @@ def segmentation_network_trainer(parameter_config, user_default_config, **kwargs
     environment_checks(combined_params)  # checks for any issues/problems
     # TODO: add click command that prints out defaults
 
+    # the trainer saves the settings to the experiment folder (config.toml, or config_from_epoch_<N>.toml)
     main_trainer = TrainingHandler(base_dir=combined_params['base_dir'],
                                    experiment_name=combined_params['experiment_name'],
                                    training_parameters=combined_params['training'],
                                    data_parameters=combined_params['data'],
                                    model_parameters=combined_params['model'],
                                    processing_parameters=combined_params['processing'])
-
-    # Copies the config file to the experiment folder for safekeeping
-    if combined_params['training']['load_checkpoint']:
-        config_output_file = join(main_trainer.main_folder,
-                                  'config_from_epoch_%s.toml' % combined_params['training']['load_checkpoint'])
-    else:
-        config_output_file = join(main_trainer.main_folder, 'config.toml')
-
-    with open(config_output_file, "w") as f:
-        toml.dump(combined_params, f)
-        f.close()
-
     main_trainer.full_training()
 
 

@@ -17,7 +17,8 @@ That's all you normally need (about 30 s). The ONNX tests skip unless the `onnx`
 | `test_models.py` | Every registered architecture builds and runs; `model_eval_load` (fixed and `best` epoch, resumed logs); TorchScript and ONNX exports match PyTorch |
 | `test_data.py` | Image loading (8/16-bit, RGB(A)), normalisation, inversion, padding round trips, mask checks, folder pairing, augmentations, train/val split |
 | `test_evaluation.py` | Dice maths, `segment_and_quantitate` / `segment_and_plot` with a perfect stand-in model, classical baselines, map colours, test-time augmentation, the `quick_seg` CLI |
-| `test_training.py` | Losses, one-epoch CPU runs, running without wandb, resuming, MPS |
+| `test_training.py` | Losses, one-epoch CPU runs, running without wandb, resuming and fine-tuning stages, device choice (MPS, a stand-in TPU) |
+| `test_training_logs.py` | Reading old and new training logs, the `best` / `best_last_stage` / `best_from_<N>` epoch rules, validation Dice |
 | `test_real_model.py` | A real trained model on real labelled gels (skipped unless configured, see below) |
 
 ## Ground rules
