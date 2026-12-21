@@ -55,25 +55,64 @@ def new_wandb_id():
 
 
 class TrainingHandler:
+    """
+    Sets up and runs the training of one segmentation model.
+
+    Creating a TrainingHandler prepares everything (folders, device, network, optimiser, data, losses and wandb) and
+    loads a checkpoint if one is given.  full_training() then runs the epochs.  The settings come from the merged
+    config (see environment_setup.py), one dictionary per config section.
+
+    Typical use (this is what the gelseg_train command does):
+        params = apply_defaults(config)
+        environment_checks(params)
+        trainer = TrainingHandler(experiment_name=params['experiment_name'], base_dir=params['base_dir'],
+                                  training_parameters=params['training'], processing_parameters=params['processing'],
+                                  data_parameters=params['data'], model_parameters=params['model'])
+        trainer.full_training()
+
+    There are three kinds of session, chosen by the [training] settings:
+      * a new run (load_checkpoint = false): a new experiment folder, starting at epoch 1, stage 0;
+      * a resume (load_checkpoint = <epoch>): continues in the same folder from that checkpoint, keeping its epoch
+        count, training stage and wandb run;
+      * fine-tuning (load_checkpoint = <epoch> and fine_tune = true): like a resume, but starts the next training
+        stage, so its epochs can be told apart from those of the model it started from.
+    """
+
     def __init__(self, experiment_name, base_dir,
                  training_parameters, processing_parameters,
                  data_parameters, model_parameters):
-        # a copy of the settings exactly as given, saved to the experiment folder below
+        """
+        Prepares a training session.  Nothing is trained until full_training() is called.
+
+        :param experiment_name: Name of the experiment folder.  For a new run, a number is appended if the folder
+                                already exists; when resuming or fine-tuning, the existing folder is used.
+        :param base_dir: Folder that holds the experiment folders
+        :param training_parameters: [training] config section: losses, optimiser and scheduler, epochs, checkpoint
+                                    loading/saving/cleanup and wandb settings
+        :param processing_parameters: [processing] config section: device and hardware label
+        :param data_parameters: [data] config section: image and mask folders, batch size, padding, augmentations
+        :param model_parameters: [model] config section: architecture name, number of classes and its options
+        """
+        # Keep a copy of the settings exactly as given (later steps add to the dictionaries).  It is saved to the
+        # experiment folder at the end, so every session can be traced back to its config.
         run_config = copy.deepcopy({'experiment_name': experiment_name, 'base_dir': base_dir,
                                     'processing': processing_parameters, 'data': data_parameters,
                                     'model': model_parameters, 'training': training_parameters})
 
-        self.start_checkpoint = training_parameters['load_checkpoint']
-        self.resumed_model = bool(self.start_checkpoint)
+        # 1. Which kind of session this is: new run, resume or fine-tuning (see the class docstring)
+        self.start_checkpoint = training_parameters['load_checkpoint']  # epoch number to start from, or False
+        self.resumed_model = bool(self.start_checkpoint)  # True for both resuming and fine-tuning
         self.fine_tune = training_parameters.get('fine_tune', False)
         if self.fine_tune and not self.resumed_model:
             raise RuntimeError('fine_tune needs a checkpoint to start from: set load_checkpoint as well.')
 
+        # 2. Experiment folder (checkpoints/, training_logs/, segmentation_samples/) and the processor to train on.
+        #    select_device falls back (with a warning) if the requested device is not available.
         self._set_up_folders(base_dir, experiment_name)
         self.device = select_device(processing_parameters['device'],
                                     mixed_precision=training_parameters['grad_scaler'])
 
-        # model setup
+        # 3. Network, built on the chosen device.  Its structure and summary are written once, for new runs.
         self.net, model_structure, model_docstring = model_configure(device=self.device.torch_device,
                                                                      **model_parameters)
         if not self.resumed_model:
@@ -83,27 +122,32 @@ class TrainingHandler:
                 rprint(model_docstring, file=f)
         rprint(model_docstring)
 
-        # optimiser, scheduler and run length
-        self.optimizer, self.scheduler = core_setup(self.net, **training_parameters)
-        self.config_lr = training_parameters['lr']
-        self.reset_optimizer = training_parameters['reset_optimizer']
+        # 4. Optimiser, scheduler, run length and checkpoint settings
+        self.optimizer, self.scheduler = core_setup(self.net, **training_parameters)  # scheduler may be None
+        self.config_lr = training_parameters['lr']  # compared with a loaded checkpoint's learning rate
+        self.reset_optimizer = training_parameters['reset_optimizer']  # ignore a checkpoint's optimiser state
         self.config_restart_period = (training_parameters.get('scheduler_specs') or {}).get('restart_period')
-        self.current_epoch = 1
-        self.stage = 0
-        self.max_epochs = training_parameters['epochs']
+        self.current_epoch = 1  # the next epoch to train; overwritten when a checkpoint is loaded
+        self.stage = 0  # training stage: 0 for the first run, +1 for each fine-tuning round
+        self.max_epochs = training_parameters['epochs']  # the last epoch number (not the number of epochs to run)
         self.checkpoint_saving = training_parameters['save_checkpoint']
-        self.checkpoint_save_frequency = training_parameters['checkpoint_frequency']
-        self.model_cleanup_frequency = training_parameters['model_cleanup_frequency']
+        self.checkpoint_save_frequency = training_parameters['checkpoint_frequency']  # save every N epochs
+        self.model_cleanup_frequency = training_parameters['model_cleanup_frequency']  # 0: never delete checkpoints
+        # old configs may use an older metric name (e.g. 'Dice Score'): translate it to the current one
         self.model_cleanup_metric = current_metric_name(training_parameters['model_cleanup_metric'])
 
+        # 5. Starting checkpoint: restores the weights (and optimiser/scheduler state), the epoch to continue from
+        #    and the stage.  Fine-tuning then moves on to the next stage.  Must come after step 4, since it loads
+        #    into the optimiser and scheduler created there.
         saved_wandb_id = None
         if self.resumed_model:
             saved_wandb_id = self.load_checkpoint(self.start_checkpoint)
             if self.fine_tune:
                 self.stage += 1
 
-        # data setup
-        data_parameters['num_classes'] = model_parameters['classes']
+        # 6. Data.  val_loader is None when no validation set is given (dir_val_img = []), so check that nothing
+        #    configured above depends on validation scores.
+        data_parameters['num_classes'] = model_parameters['classes']  # masks are checked against the class count
         self.train_loader, self.val_loader, self.train_image_count, self.val_image_count = prep_train_val_dataloaders(
             **data_parameters)
         if self.val_loader is None and type(self.scheduler).__name__ == 'ReduceLROnPlateau':
@@ -114,17 +158,21 @@ class TrainingHandler:
                                f'validation set: add one, set model_cleanup_metric to a training loss, or set '
                                f'model_cleanup_frequency to 0.')
 
+        # 7. Loss functions.  Comes after the data, since class weights are computed from the training masks.
         self._set_up_losses(training_parameters)
 
-        # wandb: keep the run id across resumes so the same wandb run continues, unless a restart is requested
+        # 8. wandb.  A resume keeps the checkpoint's run id, so the same wandb run continues.  A new run,
+        #    restart_wandb = true, or an old checkpoint without an id gets a new one.  The id is stored in the
+        #    config and in every checkpoint even when wandb is off.
         if training_parameters['restart_wandb'] or not saved_wandb_id:
             self.wandb_id = new_wandb_id()
         else:
             self.wandb_id = saved_wandb_id
         training_parameters['wandb_id'] = self.wandb_id
         run_config['training']['wandb_id'] = self.wandb_id
-        self.wandb_run = self._start_wandb(training_parameters, run_config)
+        self.wandb_run = self._start_wandb(training_parameters, run_config)  # None if tracking is off
 
+        # 9. Save this session's config and print a summary of the run
         self._save_run_config(run_config)
         self._log_start(training_parameters, data_parameters, model_parameters)
 
@@ -146,6 +194,10 @@ class TrainingHandler:
         create_dir_if_empty(self.main_folder, self.checkpoints_folder, self.example_output_folder, self.logs_folder)
 
     def _set_up_losses(self, training_parameters):
+        """
+        Prepares the loss components listed in the config's 'loss' setting (e.g. ['dice', 'crossentropy']), their
+        weights in the total loss, and the optional per-class weights for the crossentropy loss.
+        """
         self.loss_definition = training_parameters['loss']  # list of all losses to be used
         if not isinstance(self.loss_definition, list):
             self.loss_definition = [self.loss_definition]
@@ -187,6 +239,7 @@ class TrainingHandler:
             toml.dump(run_config, f)
 
     def _log_start(self, training_parameters, data_parameters, model_parameters):
+        """Prints a summary table of the session and adds its start time to time_log.txt."""
         time_started = strftime("%Y_%m_%d_%H;%M;%S")
         if self.fine_tune:
             session = f'Fine-tuning (stage {self.stage}) from epoch {self.start_checkpoint}'
@@ -252,6 +305,7 @@ class TrainingHandler:
         return None
 
     def _load_scheduler(self, scheduler_state):
+        """Restores the scheduler from a checkpoint, then applies any learning rate or restart period changed in the config."""
         try:
             self.scheduler.load_state_dict(scheduler_state)
         except Exception as e:
@@ -339,6 +393,7 @@ class TrainingHandler:
         return final_loss
 
     def _to_device(self, batch):
+        """Moves a batch's images (as float) and masks (as class indices) to the training device."""
         images = batch['image'].to(device=self.device.torch_device, dtype=torch.float32)
         masks = batch['mask'].to(device=self.device.torch_device, dtype=torch.long)
         return images, masks
@@ -422,6 +477,7 @@ class TrainingHandler:
         return 'training_stats.csv'
 
     def _metrics_to_plot(self):
+        """Groups of metrics drawn together in the training plots (one panel per group)."""
         if self.val_loader is None:
             plots = [['Training Loss'], ['Learning Rate']]
         else:
@@ -431,6 +487,7 @@ class TrainingHandler:
         return plots + [['Dice Loss', 'Cross-Entropy Loss']]  # skipped if a loss is not used
 
     def _step_scheduler(self, epoch_metrics):
+        """Advances the scheduler once per epoch.  ReduceLROnPlateau follows the validation Mean Band-Well Dice."""
         if type(self.scheduler).__name__ == 'ReduceLROnPlateau':
             self.scheduler.step(epoch_metrics[MEAN_BAND_WELL_DICE])
         elif self.scheduler is not None:
@@ -445,6 +502,7 @@ class TrainingHandler:
         plot_stats(history, self._metrics_to_plot(), self.logs_folder, plot_filename)
 
     def _log_to_wandb(self, epoch_metrics, seg_sample_package):
+        """Sends this epoch's metrics, and the first validation sample if there is one, to wandb."""
         import wandb
         log_dict = {key: val for key, val in epoch_metrics.items() if key != 'Epoch'}
         log_dict['epoch'] = epoch_metrics['Epoch']
@@ -462,30 +520,35 @@ class TrainingHandler:
 
     def full_training(self):
         """
-        Runs the full training process, including training, validation, log saving and model checkpointing.
+        Runs the session's epochs, from current_epoch to max_epochs.  Each epoch trains, validates (if there is a
+        validation set), steps the scheduler, logs the metrics (CSV, plots and wandb), then saves and cleans up
+        checkpoints.
         :return: None
         """
-        stats_filename = self._stats_filename()
+        stats_filename = self._stats_filename()  # this session's log file in training_logs/
         session_metrics = defaultdict(list)  # this session's epochs, for checkpoint cleanup
 
         for epoch in range(self.current_epoch, self.max_epochs + 1):
+            # train, then validate
             train_metrics = self.train_epoch(epoch)
             val_metrics, seg_sample_package = self.eval_epoch(epoch) if self.val_loader is not None else ({}, {})
-            epoch_metrics = {**train_metrics, **val_metrics, 'Stage': self.stage, 'Epoch': epoch}
+            epoch_metrics = {**train_metrics, **val_metrics, 'Stage': self.stage, 'Epoch': epoch}  # one log row
             for key, val in epoch_metrics.items():
                 session_metrics[key].append(val)
 
+            # learning rate schedule and logging
             self._step_scheduler(epoch_metrics)
             self._log_epoch(stats_filename, epoch_metrics)
             if self.wandb_run:
                 self._log_to_wandb(epoch_metrics, seg_sample_package)
 
+            # checkpoints: the last epoch is always saved; cleanup keeps the best two, every 100th and the latest
             if self.checkpoint_saving and (epoch == self.max_epochs or epoch % self.checkpoint_save_frequency == 0):
                 self.save_checkpoint('checkpoint_epoch_%s.pth' % epoch)
             if self.model_cleanup_frequency > 0 and epoch % self.model_cleanup_frequency == 0:
                 self.clean_up_checkpoints(session_metrics)
 
-            self.current_epoch += 1
+            self.current_epoch += 1  # stored in the next checkpoint
             print('--------------------------')
 
         if self.wandb_run:
