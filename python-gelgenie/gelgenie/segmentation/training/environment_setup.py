@@ -16,7 +16,7 @@ global_default_config = toml.load(os.path.join(defaults_folder,
 # settings with no global default (their absence means something), and the config section they belong to
 settings_without_defaults = {'dir_val_img': 'data', 'dir_val_mask': 'data'}
 
-user_default_configs = {'matthew': 'MA_default.toml'}
+user_default_configs = {'matthew': 'MA_default.toml', 'gertrude': 'GZB_default.toml'}
 
 
 def get_user_config(user):

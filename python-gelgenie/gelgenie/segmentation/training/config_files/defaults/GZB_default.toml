@@ -1,0 +1,70 @@
+# Gertrude's default training config (use with: gelseg_train -u gertrude ...)
+# Taken from the C2026 3-class model (C2026-3Class-Gel-Segmentation-Expanded-Aug-2026), trained on a Google Cloud TPU VM.
+# Run-specific settings of that model (load_checkpoint = 879, restart_wandb, its wandb_id) are left out, so a run
+# started from these defaults is a new run.  Paths are those of Gertrude's TPU VM.
+
+experiment_name = "GZB_3class_unet"  # configuration name
+base_dir = "/home/gzahr/gcs_storage/trained_models"
+
+[processing]
+base_hardware = "GZB_TPU_VM"   # Label for where training runs, saved with the run config
+device = "TPU"    # Falls back to a GPU, then the CPU, if no TPU is available
+
+[data]
+n_channels = 1
+batch_size = 2
+num_workers = 1
+val_percent = 10
+dir_train_mask = ["/home/gzahr/New_full_dataset/data/matthew_gels/masks",
+    "/home/gzahr/New_full_dataset/data/matthew_gels_2/masks",
+    "/home/gzahr/New_full_dataset/data/nathan_gels/masks",
+    "/home/gzahr/New_full_dataset/data/quantitation_ladder_gels/masks",
+    "/home/gzahr/New_full_dataset/data/stella_gels_for_finetuning/masks"]
+dir_train_img = ["/home/gzahr/New_full_dataset/data/matthew_gels/images",
+    "/home/gzahr/New_full_dataset/data/matthew_gels_2/images",
+    "/home/gzahr/New_full_dataset/data/nathan_gels/images",
+    "/home/gzahr/New_full_dataset/data/quantitation_ladder_gels/images",
+    "/home/gzahr/New_full_dataset/data/stella_gels_for_finetuning/images"]
+dir_val_img = ["/home/gzahr/New_full_dataset/data/matthew_gels/val_images",
+    "/home/gzahr/New_full_dataset/data/matthew_gels_2/val_images",
+    "/home/gzahr/New_full_dataset/data/nathan_gels/val_images",
+    "/home/gzahr/New_full_dataset/data/quantitation_ladder_gels/val_images",
+    "/home/gzahr/New_full_dataset/data/stella_gels_for_finetuning/val_images"]
+dir_val_mask = ["/home/gzahr/New_full_dataset/data/matthew_gels/val_masks",
+    "/home/gzahr/New_full_dataset/data/matthew_gels_2/val_masks",
+    "/home/gzahr/New_full_dataset/data/nathan_gels/val_masks",
+    "/home/gzahr/New_full_dataset/data/quantitation_ladder_gels/val_masks",
+    "/home/gzahr/New_full_dataset/data/stella_gels_for_finetuning/val_masks"]
+split_training_dataset = false
+apply_augmentations = true
+padding = true
+individual_padding = false
+weak_augmentations = false
+minmax_norm = false
+
+[model]
+model_name = "smp_unet"
+classes = 3     # background, band, well
+in_channels = 1
+encoder_name = "resnet18"
+
+[training]
+loss = ["dice", "crossentropy"]
+loss_component_weighting = [1, 1]
+class_loss_weighting = false
+class_loss_weight_damper = [1.0, 1.0, 1.0]
+lr = 1e-4
+epochs = 1000
+grad_scaler = true     # float16 on CUDA GPUs; TPUs always use bfloat16
+optimizer_type = "adam"
+scheduler_type = "CosineAnnealingWarmRestarts"
+save_checkpoint = true
+checkpoint_frequency = 1
+model_cleanup_frequency = 5
+model_cleanup_metric = "Mean Band-Well Dice Score"   # called "Dice Score" in the C2026 config
+wandb_track = true
+wandb_entity = "gertrude-university-of-malta"
+wandb_project = "Wells"
+
+[training.scheduler_specs]
+restart_period = 100

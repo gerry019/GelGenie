@@ -35,6 +35,15 @@ def test_user_default_config_uses_a_registered_model(user):
     assert es.get_user_config(user)['model']['model_name'] in available_models
 
 
+@pytest.mark.parametrize('user', sorted(es.user_default_configs))
+def test_user_default_config_is_complete_and_valid(user):
+    params = es.apply_defaults(es.get_user_config(user))
+    es.environment_checks(params)
+    no_global_default = ('class_loss_weight_damper', 'scheduler_specs')
+    for key in params['training']:  # catches misspelt or outdated settings
+        assert key in es.global_default_config['training'] or key in no_global_default, key
+
+
 def test_undefined_required_values_raise():
     config = minimal_config()
     del config['data']['dir_train_img']
