@@ -199,23 +199,23 @@ class ImageMaskDataset(ImageDataset):
         all_images = image_names is None
         image_names = find_images(images_dir) if all_images else list(image_names)
         self.mask_names = find_masks(images_dir, masks_dir, image_names, warn_unused=all_images)
-        self._largest_side, label_counts = self._scan_masks()
+        self.sizes, label_counts = self._scan_masks()
         super().__init__(images_dir, n_channels=n_channels, padding=padding, individual_padding=individual_padding,
                          image_names=image_names, augmentations=augmentations, minmax_norm=minmax_norm,
                          percentile_norm=percentile_norm, invert_images=invert_images)
         self.class_weighting = self._class_weights(label_counts)
 
     def largest_side(self):
-        return self._largest_side  # masks have the size of their images
+        return max(max(size) for size in self.sizes)  # masks have the size of their images
 
     def _scan_masks(self):
-        """Checks every mask; returns the longest side and the number of pixels per shared label over all masks."""
-        largest_side, counts = 0, np.zeros(len(SHARED_LABELS), dtype=np.int64)
+        """Checks every mask; returns their (height, width) and the number of pixels per shared label over all masks."""
+        sizes, counts = [], np.zeros(len(SHARED_LABELS), dtype=np.int64)
         for file in self.mask_names:
             mask = self.read_mask(file)
-            largest_side = max(largest_side, *mask.shape)
+            sizes.append(mask.shape)
             counts += np.bincount(mask.ravel(), minlength=len(SHARED_LABELS))
-        return largest_side, counts
+        return sizes, counts
 
     def _class_weights(self, label_counts):
         """

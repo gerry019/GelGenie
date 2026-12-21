@@ -14,6 +14,7 @@ from gelgenie.segmentation.data_handling import (get_nondestructive_training_aug
                                                  get_training_augmentation, prep_train_val_dataloaders,
                                                  split_images, _make_loader)
 from gelgenie.segmentation.data_handling.dataloaders import ImageDataset, ImageMaskDataset
+from gelgenie.segmentation.data_handling.smart_batching import SimilarSizeBatchSampler
 from gelgenie.segmentation.helper_functions.general_functions import extract_image_names_from_folder
 
 
@@ -263,3 +264,46 @@ def test_workers_and_epochs_draw_different_augmentations(make_gel_set):
     first, second = ([batch['image'].numpy().tobytes() for batch in loader] for _ in range(2))
     assert first[::2] != first[1::2]  # the two workers take turns
     assert first != second
+
+
+def test_smart_batches_hold_similar_sizes_and_use_every_image_once_per_epoch():
+    sizes = [(64, 96), (96, 64)] * 4 + [(320, 320)] * 2 + [(64, 96)]  # rotated images count as the same size
+    sampler = SimilarSizeBatchSampler(sizes, 2)
+    epochs = [list(sampler) for _ in range(10)]
+    for batches in epochs:
+        assert len(batches) == len(sampler) == 6
+        assert sorted(i for batch in batches for i in batch) == list(range(11))
+        assert sorted(len(batch) for batch in batches) == [1, 2, 2, 2, 2, 2]
+        assert sum(len({max(sizes[i]) for i in batch}) > 1 for batch in batches) <= 1  # at most one mixed batch
+    assert any(batches != epochs[0] for batches in epochs[1:])
+
+
+@pytest.mark.parametrize('num_workers', [0, pytest.param(1, marks=pytest.mark.slow)])
+def test_smart_batching_only_pads_to_the_largest_image_of_the_batch(make_gel_set, num_workers):
+    image_dir, mask_dir, names = make_gel_set(shapes=[(96, 200), (300, 290), (70, 130), (280, 300)])
+    loader = loaders(str(image_dir), str(mask_dir), smart_batching=True, num_workers=num_workers)[0]
+    batches = list(loader)
+    assert sorted(tuple(batch['image'].shape) for batch in batches) == [(2, 1, 128, 224), (2, 1, 320, 320)]
+    for batch in batches:
+        for i, name in enumerate(batch['image_name']):
+            size = int(batch['image_height'][i]), int(batch['image_width'][i])
+            mask = tifffile.imread(mask_dir / f'{name}.tif')
+            image = tifffile.imread(image_dir / f'{name}.tif').astype(np.float32) / 255
+            assert np.array_equal(unpad(batch['mask'][i].numpy(), *size), mask)
+            assert np.allclose(unpad(batch['image'][i, 0].numpy(), *size), image)
+            assert (batch['mask'][i] > 0).sum() == (mask > 0).sum()
+
+
+def test_smart_batching_fits_rotated_images(make_gel_set):
+    image_dir, mask_dir, _ = make_gel_set(shapes=[(96, 200), (70, 130)] * 4)
+    loader = loaders(str(image_dir), str(mask_dir), smart_batching=True, apply_augmentations=True)[0]
+    for _ in range(3):
+        for batch in loader:
+            assert batch['image'].shape[-2:] == batch['mask'].shape[-2:]
+            assert all(side % 32 == 0 for side in batch['mask'].shape[-2:])
+
+
+def test_smart_batching_without_padding_raises(make_gel_set):
+    image_dir, mask_dir, _ = make_gel_set()
+    with pytest.raises(RuntimeError, match='needs padding'):
+        loaders(str(image_dir), str(mask_dir), smart_batching=True, padding=False)

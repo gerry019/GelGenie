@@ -17,6 +17,7 @@ split_training_dataset = false  # Take val_percent % of the training images as t
 apply_augmentations = false
 padding = true
 individual_padding = false
+smart_batching = false  # Batch images of similar size and only pad to the largest of each batch: faster if sizes vary (not on TPUs)
 weak_augmentations = false
 minmax_norm = false
 

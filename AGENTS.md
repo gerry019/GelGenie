@@ -44,7 +44,8 @@ Package root is `python-gelgenie/gelgenie/`, split into:
 - **`classical_tools/`** — non-ML segmentation (watershed / multi-Otsu), the classical baseline in evaluation.
 - **`segmentation/`** — the deep-learning core:
   - `networks/` — U-Net / MONAI model gateways (`model_configure`).
-  - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep.
+  - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep,
+    `smart_batching.py` (`smart_batching = true`: batch similar sizes, pad per batch; off by default).
   - `training/` — `core_training.py` (`TrainingHandler`), `devices.py` (all CPU/CUDA/MPS/TPU differences), `losses.py`
     (soft Dice loss, U-Net weight map), setup helpers, and a large
     `config_files/` tree of TOML configs (`defaults/`, and `specific_models/` with `nat_comms_2025_configs/` and

@@ -59,6 +59,8 @@ import os
 @click.option('--apply_augmentations', type=click.BOOL, default=None,
               help='[Bool] Whether augmentations are applied to training images')
 @click.option('--padding', type=click.BOOL, default=None, help='[Bool] Whether padding is applied to training images')
+@click.option('--smart_batching', type=click.BOOL, default=None,
+              help='[Bool] Batch training images of similar size, and only pad them to the largest of their batch')
 def segmentation_network_trainer(parameter_config, user_default_config, **kwargs):
     import toml
     from gelgenie.segmentation.training.environment_setup import get_user_config, \

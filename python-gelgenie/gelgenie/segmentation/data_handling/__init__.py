@@ -8,6 +8,7 @@ from torch.utils.data import DataLoader, get_worker_info
 
 from gelgenie.segmentation.data_handling.dataloaders import ImageMaskDataset, find_images
 from .augmentations import get_training_augmentation, get_nondestructive_training_augmentation
+from .smart_batching import SimilarSizeBatchSampler, pad_and_collate
 
 
 def _seed_augmentations(worker_id):
@@ -21,8 +22,12 @@ def _seed_augmentations(worker_id):
         augmentations.set_random_seed(torch.initial_seed() % 2 ** 32)  # differs per worker and per session
 
 
-def _make_loader(dataset, batch_size, num_workers, shuffle):
-    return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers,
+def _make_loader(dataset, batch_size, num_workers, shuffle, smart_batching=False):
+    if smart_batching:  # the sampler shuffles
+        batching = dict(batch_sampler=SimilarSizeBatchSampler(dataset.sizes, batch_size), collate_fn=pad_and_collate)
+    else:
+        batching = dict(batch_size=batch_size, shuffle=shuffle)
+    return DataLoader(dataset, **batching, num_workers=num_workers,
                       pin_memory=torch.cuda.is_available(),  # only speeds up transfers to CUDA GPUs
                       persistent_workers=num_workers > 0,  # starting workers takes seconds: do it once, not every epoch
                       worker_init_fn=_seed_augmentations)
@@ -49,7 +54,7 @@ def split_images(images_dir, val_percent, seed=0):
 def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dataset, dir_val_img, dir_val_mask,
                                n_channels, val_percent, batch_size, num_workers, apply_augmentations,
                                weak_augmentations, padding, individual_padding, minmax_norm, num_classes: int = None,
-                               invert_images: bool = False, segments=None):
+                               invert_images: bool = False, segments=None, smart_batching: bool = False):
     """
     Prepares a matched training and validation dataloader for training a segmentation model.
     :param dir_train_img: Path of directory of training set images, or a list of directories
@@ -71,8 +76,13 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
     :param invert_images: (Bool) Whether to invert pixel values at load time, for images with dark bands on a light background
     :param segments: What the model segments, e.g. ['well'] (see helper_functions.segments).  Masks are converted to
                      the model's labels.  Defaults from num_classes (3 if neither is given).
+    :param smart_batching: (Bool) Batch training images of similar size, and pad them to the largest image of their
+                           batch instead of the largest image of the dataset (needs padding)
     :return: Training dataloader, Validation dataloader, number of training images, number of validation images
     """
+    if smart_batching and not padding:
+        raise RuntimeError('smart_batching pads the images of each batch to the same size, so it needs padding = true.')
+
     train_image_names = val_image_names = None  # all images in the folders
     if split_training_dataset:
         if dir_val_img:
@@ -86,9 +96,10 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
 
     shared = dict(n_channels=n_channels, minmax_norm=minmax_norm, num_classes=num_classes,
                   invert_images=invert_images, segments=segments)
-    train_set = ImageMaskDataset(dir_train_img, dir_train_mask, augmentations=augmentations, padding=padding,
-                                 individual_padding=individual_padding, image_names=train_image_names, **shared)
-    train_loader = _make_loader(train_set, batch_size, num_workers, shuffle=True)
+    train_set = ImageMaskDataset(dir_train_img, dir_train_mask, augmentations=augmentations,
+                                 padding=padding and not smart_batching,
+                                 individual_padding=individual_padding or smart_batching, image_names=train_image_names, **shared)
+    train_loader = _make_loader(train_set, batch_size, num_workers, shuffle=True, smart_batching=smart_batching)
     if not dir_val_img:
         return train_loader, None, len(train_set), 0
 
