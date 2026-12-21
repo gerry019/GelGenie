@@ -5,7 +5,7 @@
 from gelgenie.classical_tools.watershed_segmentation import watershed_analysis, multiotsu_analysis
 from gelgenie.segmentation.data_handling.dataloaders import ImageDataset, ImageMaskDataset
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty, index_converter
-from gelgenie.segmentation.helper_functions.dice_score import multiclass_dice_coeff
+from gelgenie.segmentation.helper_functions.dice_score import dice_coeff, multiclass_dice_coeff
 
 import os
 from torch.utils.data import DataLoader
@@ -419,13 +419,16 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
 
     metrics_dict = {}
     # Metrics that go through the zip loop (10 items, applies to ALL models, including classical methods)
-    metrics_for_zip = ['Foreground Dice Score', 'MultiClass Dice Score',
+    # Merged Foreground Dice: bands and wells merged into one foreground class vs background.
+    # Mean Band-Well Dice (3-class outputs only): average of Band and Well Dice, the 'Dice' of the training logs and the
+    # 'Foreground' Dice of the 3-class thesis results.  For 2-class outputs both reduce to the band Dice.
+    metrics_for_zip = ['Merged Foreground Dice Score', 'MultiClass Dice Score',
                       'True Negatives', 'False Positives', 'False Negatives', 'True Positives', 
                       'Precision', 'Recall', 'Foreground F1', 'Hausdorff Distance']
 
     # ALL metrics (for initialization and CSV output)
     all_metrics = metrics_for_zip + [
-          'Band Dice Score', 'Well Dice Score',
+          'Band Dice Score', 'Well Dice Score', 'Mean Band-Well Dice Score',
           'Band TP', 'Band FP', 'Band FN', 'Band TN',
           'Band Precision', 'Band Recall', 'Band F1',
           'Well TP', 'Well FP', 'Well FN', 'Well TN',
@@ -487,10 +490,9 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
             method_gt = gt_mask.long() if method_classes > 2 else (gt_mask > 0).long()
             gt_one_hot = F.one_hot(method_gt, method_classes).permute(0, 3, 1, 2).float()
 
-            # dice score calculation
-            dice_score = multiclass_dice_coeff(torch_one_hot[:, 1:, ...],
-                                               gt_one_hot[:, 1:, ...],
-                                               reduce_batch_first=False).cpu().numpy()
+            # dice score calculation: foreground = anything not background, so bands and wells merge
+            dice_score = dice_coeff(1 - torch_one_hot[:, 0, ...], 1 - gt_one_hot[:, 0, ...],
+                                    reduce_batch_first=False).cpu().numpy()
 
             dice_score_multi = multiclass_dice_coeff(torch_one_hot,
                                                      gt_one_hot,
@@ -509,8 +511,11 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
                                                       gt_one_hot[:, 2:3, ...],
                                                       reduce_batch_first=False).cpu().numpy()
                     record('Well Dice Score', image_name, mname, dice_well)
+                    mean_band_well = multiclass_dice_coeff(torch_one_hot[:, 1:, ...], gt_one_hot[:, 1:, ...],
+                                                           reduce_batch_first=False).cpu().numpy()
+                    record('Mean Band-Well Dice Score', image_name, mname, mean_band_well)
                 
-            display_dice_scores.append('Dice Score: %.3f' % dice_score)
+            display_dice_scores.append('Foreground Dice: %.3f' % dice_score)
 
             # confusion matrix calculation
             if mname == 'watershed':

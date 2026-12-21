@@ -10,18 +10,22 @@ plus per-class Dice scores. Results are summarised per dataset and overall.
 
 Re-uses the training-time pieces so preprocessing exactly matches training: ``model_eval_load`` for the
 checkpoint, ``ImageMaskDataset`` for image/mask loading, normalisation and 32-px padding, and
-``multiclass_dice_coeff`` for the foreground Dice used in the training logs.
+``multiclass_dice_coeff`` for the mean band-well Dice used in the training logs.
 
 Dice conventions (per image):
   * ``band_dice`` / ``well_dice``: standard binary Dice for that class. If the ground truth has NO pixels
     of the class, Dice is reported as NaN (undefined) rather than 1 or 0, and the predicted pixel
     fraction of that class is recorded in ``pred_<class>_pct_when_gt_empty`` instead, since some masks
     (e.g. band-only legacy labels) were never annotated for wells.
-  * ``fg_dice_training_metric``: mean over bands+wells via ``multiclass_dice_coeff`` (the same function
-    and empty-mask convention used for the "Dice Score" in the training logs), for comparison.
+  * ``fg_dice_training_metric``: mean of band and well Dice via ``multiclass_dice_coeff`` (the same function
+    and empty-mask convention used for the "Dice Score" in the training logs, and the 'Mean Band-Well Dice
+    Score' of ``core_functions.segment_and_quantitate``), for comparison.
+  * ``fg_binary_dice``: Dice on bands and wells merged into one foreground class (the 'Merged Foreground
+    Dice Score' of ``segment_and_quantitate``); band/well mix-ups do not count as errors.
 
 Thesis-style metrics are also computed (same conventions as ``core_functions.segment_and_plot``):
-foreground Dice (mean of band and well Dice), MultiClass Dice (mean over all classes including background),
+foreground Dice (in the thesis this is the mean of band and well Dice, not a merged-foreground Dice),
+MultiClass Dice (mean over all classes including background),
 and precision/recall per class and for the binary foreground (bands + wells as one class). Mean ± SD over the
 images is written to ``thesis_table.csv`` / ``thesis_table.md``.
 
@@ -310,6 +314,8 @@ def evaluate(args):
                     '|---' * (len(thesis_table.columns) + 1) + '|']
                    + [f'| {i} | ' + ' | '.join(r) + ' |' for i, r in thesis_table.iterrows()])
     md += f"\n\nMultiClass Dice: {mean_sd(df['multiclass_dice'])}  (n = {len(df)} images)\n"
+    md += ("\nThe Foreground Dice above is the thesis convention: the mean of band and well Dice per image. "
+           f"Dice on merged foreground (bands + wells as one class): {mean_sd(df['fg_binary_dice'])}\n")
     with open(join(out_root, 'thesis_table.md'), 'w') as f:
         f.write(f'# {args.run_name}\n\nModel `{args.model_dir}` epoch {args.epoch}, test set `{args.test_set}`.'
                 f' Mean ± SD (sample SD, ddof=1) over images.\n\n' + md)

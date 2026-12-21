@@ -51,10 +51,13 @@ def test_quantitation_with_perfect_model(make_gel_set, tmp_path, num_classes):
     output = tmp_path / 'out'
     segment_and_quantitate([ThresholdModel(num_classes)], ['model'], str(image_dir), str(mask_dir), str(output),
                            num_classes=num_classes)
-    for metric in ('Foreground Dice Score', 'Band Dice Score', 'Precision', 'Recall', 'Foreground F1'):
+    for metric in ('Merged Foreground Dice Score', 'Band Dice Score', 'Precision', 'Recall', 'Foreground F1'):
         assert read_metric(output, metric) == pytest.approx(1.0, abs=1e-4), metric
     if num_classes == 3:
         assert read_metric(output, 'Well Dice Score') == pytest.approx(1.0, abs=1e-4)
+        assert read_metric(output, 'Mean Band-Well Dice Score') == pytest.approx(1.0, abs=1e-4)
+    else:
+        assert not (output / 'metrics' / 'Mean Band-Well Dice Score.csv').exists()
     assert read_metric(output, 'Hausdorff Distance') == 0
     for name in names:
         saved = tifffile.imread(output / 'model' / f'{name}_raw_mask.tif')
@@ -67,7 +70,7 @@ def test_quantitation_alongside_classical_methods(make_gel_set, tmp_path):
     output = tmp_path / 'out'
     segment_and_quantitate([ThresholdModel(2)], ['model'], str(image_dir), str(mask_dir), str(output),
                            run_classical_techniques=True, num_classes=2)
-    table = pd.read_csv(output / 'metrics' / 'Foreground Dice Score.csv', index_col='Image')
+    table = pd.read_csv(output / 'metrics' / 'Merged Foreground Dice Score.csv', index_col='Image')
     assert list(table.columns) == ['model', 'watershed', 'multiotsu']
     assert table.loc['mean', 'model'] == pytest.approx(1.0, abs=1e-4)
 
@@ -80,7 +83,7 @@ def test_classical_methods_are_skipped_for_multiclass_quantitation(make_gel_set,
     output = tmp_path / 'out'
     segment_and_quantitate([ThresholdModel(model_classes)], ['model'], str(image_dir), str(mask_dir), str(output),
                            run_classical_techniques=True, num_classes=mask_classes)
-    table = pd.read_csv(output / 'metrics' / 'Foreground Dice Score.csv', index_col='Image')
+    table = pd.read_csv(output / 'metrics' / 'Merged Foreground Dice Score.csv', index_col='Image')
     assert list(table.columns) == ['model']
     assert not (output / 'watershed').exists() and not (output / 'multiotsu').exists()
 
@@ -103,8 +106,23 @@ def test_metrics_stay_finite_when_nothing_is_predicted(make_gel_set, tmp_path):
     image_dir, mask_dir, _ = make_gel_set(num_classes=2)
     output = tmp_path / 'out'
     segment_and_quantitate([EmptyModel(2)], ['model'], str(image_dir), str(mask_dir), str(output), num_classes=2)
-    assert read_metric(output, 'Foreground Dice Score') == pytest.approx(0.0, abs=1e-4)
+    assert read_metric(output, 'Merged Foreground Dice Score') == pytest.approx(0.0, abs=1e-4)
     assert np.isfinite(read_metric(output, 'Hausdorff Distance'))
+
+
+class SwappedClassModel(ThresholdModel):
+    def forward(self, x):
+        return super().forward(x)[:, [0, 2, 1]]  # every band predicted as a well and every well as a band
+
+
+def test_merged_foreground_dice_ignores_band_well_mixups(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(num_classes=3)
+    output = tmp_path / 'out'
+    segment_and_quantitate([SwappedClassModel(3)], ['model'], str(image_dir), str(mask_dir), str(output),
+                           num_classes=3)
+    assert read_metric(output, 'Merged Foreground Dice Score') == pytest.approx(1.0, abs=1e-4)
+    for metric in ('Band Dice Score', 'Well Dice Score', 'Mean Band-Well Dice Score'):
+        assert read_metric(output, metric) == pytest.approx(0.0, abs=1e-4), metric
 
 
 def test_segment_and_plot_reproduces_masks(make_gel_set, tmp_path):
@@ -139,7 +157,7 @@ def test_test_time_augmentation_keeps_a_perfect_result(make_gel_set, tmp_path):
     output = tmp_path / 'out'
     segment_and_quantitate([ThresholdModel(3)], ['model'], str(image_dir), str(mask_dir), str(output),
                            multi_augment=True, num_classes=3)
-    assert read_metric(output, 'Foreground Dice Score') == pytest.approx(1.0, abs=1e-4)
+    assert read_metric(output, 'Merged Foreground Dice Score') == pytest.approx(1.0, abs=1e-4)
 
 
 @pytest.mark.parametrize('single_image', [False, True])
