@@ -1,4 +1,4 @@
-# Exact versions GelGenie is tested with (Python 3.12), including all optional extras.
+# Exact versions GelGenie is tested with (Python 3.12), including all optional extras and the dev tools.
 # For a normal install use `pip install -e .`: the dependencies are declared in pyproject.toml.
 # To reproduce the tested environment: `pip install -r requirements.txt`, then `pip install --no-deps -e .`
 
@@ -33,3 +33,7 @@ onnxruntime==1.32.0
 onnxsim==0.8.1
 onnxscript==0.7.2
 seaborn==0.13.2
+
+# extras: dev
+pytest==9.2.0
+bioimageio.core==0.12.1
