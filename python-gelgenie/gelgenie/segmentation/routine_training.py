@@ -6,39 +6,6 @@ import sys
 import rich_click as click
 import os
 
-segmentation_folder = os.path.abspath(os.path.join(__file__, os.path.pardir))
-
-
-@click.command()
-@click.option('--config_name', '-c', default=None,
-              help='[String] Name or path of the config file to be read in (without .toml)')
-@click.option('--batch_file', '-b', default=None,
-              help='[String] Name or path of the batch file to be generated (with/without .sh)')
-def generate_eddie_batch_file(config_name, batch_file):
-    """
-    Generates a batch file for running model training on the eddie cluster.
-    """
-
-    default_batch_file = os.path.join(segmentation_folder, 'EDDIE_scripts', 'eddie_model_training_template.sh')
-
-    with open(default_batch_file, 'r') as f:
-        template_lines = f.readlines()
-
-    for index, line in enumerate(template_lines):
-        if 'YYYYYY' in line:
-            if os.path.exists(config_name):
-                template_lines[index] = 'gelseg_train --parameter_config %s\n' % config_name
-            else:
-                template_lines[index] = template_lines[index].replace('YYYYYY', config_name.replace('.toml', ''))
-            break
-
-    if '.sh' not in batch_file:
-        batch_file = batch_file + '.sh'
-
-    with open(batch_file, 'w') as f:
-        for line in template_lines:
-            f.write(line)
-
 
 @click.command()
 # config param
@@ -46,14 +13,17 @@ def generate_eddie_batch_file(config_name, batch_file):
                                                        'containing configs for this experiment')
 @click.option('--user_default_config', '-u', default=None, help='[String] Default user training config to use')
 # model params
-@click.option('--model_name', default=None, help='[String] Which model is used [milesial-UNet/UNetPlusPlus/smp-UNet]')
+@click.option('--model_name', default=None, help='[String] Which model is used (e.g. smp_unet, smp_unetplusplus, monai_attunet)')
 @click.option('--load_checkpoint', default=None,
               help='[Bool/String] Load model with specific epoch number from a .pth file in the model checkpoints folder')
+@click.option('--fine_tune', type=click.BOOL, default=None,
+              help='[Bool] With --load_checkpoint: start a new training stage (fine-tuning), so its epochs can be '
+                   'told apart from those of the starting model')
 @click.option('--classes', type=click.INT, default=None, help='[int] Number of classes/probabilities per pixel')
 # processing params
-@click.option('--base_hardware', default=None, help='[String] Where the program is run [EDDIE/PC]')
-@click.option('--device', default=None, help='[String] Which processor is used [GPU/CPU]')
-@click.option('--pe', type=click.INT, default=None, help='[int] How many parallel environments (cores) needed')
+@click.option('--base_hardware', default=None, help='[String] Label for where training runs, saved with the run config')
+@click.option('--device', default=None,
+              help='[String] Which processor is used [CPU/GPU/MPS/TPU]; GPU uses CUDA, or Apple Silicon if no CUDA')
 # training params
 @click.option('--epochs', type=click.INT, default=None, help='[int] Number of epochs desired')
 @click.option('--lr', type=click.FLOAT, default=None, help='[float] Learning Rate')
@@ -83,56 +53,38 @@ def generate_eddie_batch_file(config_name, batch_file):
               help='[int] How many workers for dataloader simultaneously ,'
                    '(parallel dataloader threads, speed up data processing)')
 @click.option('--batch_size', type=click.INT, default=None, help='[int] Batch size for dataloader')
-@click.option('--validation', type=click.INT, default=None,
+@click.option('--val_percent', '--validation', type=click.INT, default=None,
               help='[int] % of the data that is used as validation (0-100)')
 @click.option('--in_channels', type=click.INT, default=None, help='[int] Number of colour channels for model input')
 @click.option('--apply_augmentations', type=click.BOOL, default=None,
               help='[Bool] Whether augmentations are applied to training images')
 @click.option('--padding', type=click.BOOL, default=None, help='[Bool] Whether padding is applied to training images')
+@click.option('--smart_batching', type=click.BOOL, default=None,
+              help='[Bool] Batch training images of similar size, and only pad them to the largest of their batch')
 def segmentation_network_trainer(parameter_config, user_default_config, **kwargs):
     import toml
-    from os.path import join
     from gelgenie.segmentation.training.environment_setup import get_user_config, \
-        cli_sort_and_classify, apply_defaults, environment_checks
+        cli_sort_and_classify, merge_configs, apply_defaults, environment_checks
     from gelgenie.segmentation.training.core_training import TrainingHandler
 
     kwargs = {k: v for (k, v) in kwargs.items() if v is not None}  # filters out none values i.e. not specified params
-    kwargs = cli_sort_and_classify(kwargs)  # sorts params into their respective category folders
+    cli_params = cli_sort_and_classify(kwargs)  # sorts params into their respective config sections
 
-    if user_default_config:  # update params with default user-specific config
-        extracted_kwargs = get_user_config(user_default_config)
-        extracted_kwargs.update(kwargs)
-        kwargs = extracted_kwargs
-
-    if parameter_config:  # updates all params from file
-        combined_params = toml.load(parameter_config)
-        combined_params.update(kwargs)  # prioritize command-line configuration over config file
-    else:
-        combined_params = kwargs
-
-    combined_params = apply_defaults(combined_params)  # applies default values to params that are not specified
+    # priority, lowest to highest: global defaults < user default config < parameter config < CLI options
+    user_params = get_user_config(user_default_config) if user_default_config else {}
+    file_params = toml.load(parameter_config) if parameter_config else {}
+    combined_params = apply_defaults(merge_configs(user_params, file_params, cli_params))
 
     environment_checks(combined_params)  # checks for any issues/problems
     # TODO: add click command that prints out defaults
 
+    # the trainer saves the settings to the experiment folder (config.toml, or config_from_epoch_<N>.toml)
     main_trainer = TrainingHandler(base_dir=combined_params['base_dir'],
                                    experiment_name=combined_params['experiment_name'],
                                    training_parameters=combined_params['training'],
                                    data_parameters=combined_params['data'],
                                    model_parameters=combined_params['model'],
                                    processing_parameters=combined_params['processing'])
-
-    # Copies the config file to the experiment folder for safekeeping
-    if combined_params['training']['load_checkpoint']:
-        config_output_file = join(main_trainer.main_folder,
-                                  'config_from_epoch_%s.toml' % combined_params['training']['load_checkpoint'])
-    else:
-        config_output_file = join(main_trainer.main_folder, 'config.toml')
-
-    with open(config_output_file, "w") as f:
-        toml.dump(combined_params, f)
-        f.close()
-
     main_trainer.full_training()
 
 

@@ -8,7 +8,7 @@ version = "2.0.0"
 description = "Set of tools for training and using deep learning models to carry out gel electrophoresis band segmentation using PyTorch."
 readme = "README.md"
 requires-python = ">=3.12"  # floor set by numpy, scipy and scikit-learn
-# TODO before publishing to PyPI: remove the GPL-3.0 milesial U-Net code (see AUTHORS) and ship LICENSE and AUTHORS in the package.
+# TODO before publishing to PyPI ship LICENSE and AUTHORS in the package.
 license = "Apache-2.0"
 authors = [
     { name = "Matthew Aquilina" },
@@ -16,7 +16,7 @@ authors = [
     { name = "Kiros Kwan" },
     { name = "Filip Bušić" },
 ]
-# Minimums follow the versions the package is tested with (exact pins are in requirements.txt).
+# Minimums follow the versions the package is tested with.
 dependencies = [
     "torch>=2.15",
     "torchvision>=0.29",
@@ -54,9 +54,11 @@ onnx = [
     "onnxsim>=0.8",
     "onnxscript>=0.7",
 ]
-# Training-curve figures in segmentation/nnunet_scripting_analysis
+# Plots in figures_and_plots and the legacy nnU-Net scripts
 plotting = ["seaborn>=0.13"]
 all = ["gelgenie[wandb,onnx,plotting]"]
+# Test suite (python-gelgenie/tests) and bioimage.io packaging (model_packaging/bioimage_io)
+dev = ["pytest>=8", "bioimageio.core>=0.12"]
 
 [project.urls]
 Homepage = "https://github.com/mattaq31/GelGenie"
@@ -64,19 +66,32 @@ Repository = "https://github.com/mattaq31/GelGenie"
 
 [project.scripts]
 gelseg_train = "gelgenie.segmentation.routine_training:segmentation_network_trainer"
-gen_eddie_qsub = "gelgenie.segmentation.routine_training:generate_eddie_batch_file"
-pull_model = "gelgenie.segmentation.helper_functions.general_functions:pull_server_data"
 quick_seg = "gelgenie.segmentation.evaluation:segmentation_pipeline"
-export_model = "gelgenie.segmentation.helper_functions:export_model"
+export_model = "gelgenie.model_packaging:export_model"
 
 [tool.setuptools.packages.find]
-include = ["gelgenie*"]  # leaves out paper_figure_generation, other_visualizations and prototype_frontend
-namespaces = false
+# Namespace discovery so the config folders below count as (data-only) packages; without it setuptools warns
+# that they are importable but missing from the package list.
+include = ["gelgenie*"]  # leaves out figures_and_plots
+exclude = [
+    "gelgenie.legacy*",  # kept in the repo for reference only, never installed
+    "gelgenie.scripts*",  # one-off analysis scripts, run from the repo
+    "gelgenie.model_packaging.bioimage_io*",  # dev scripts with hardcoded paths, plus ImageJ macros linked from the README
+]
+namespaces = true
 
 # Non-Python files read at runtime
 [tool.setuptools.package-data]
-"gelgenie.segmentation" = ["EDDIE_scripts/*.sh"]
-"gelgenie.segmentation.training" = [
-    "config_files/defaults/*.toml",
-    "config_files/final_paper_configs/*.toml",
+"gelgenie.segmentation.training.config_files.defaults" = ["*.toml"]
+"gelgenie.segmentation.training.config_files.specific_models.nat_comms_2025_configs" = ["*.toml"]
+"gelgenie.segmentation.training.config_files.specific_models.three_class_2027" = ["*.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: takes more than a few seconds (training runs, full evaluation)",
+    "onnx: needs the onnx extra",
+    "mps: needs an Apple Silicon GPU",
+    "needs_data: needs a real model and labelled gels, see tests/test_real_model.py",
 ]

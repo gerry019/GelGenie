@@ -3,10 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import toml
-from collections import defaultdict
 import os
 import copy
 from rich import print as rprint
+
+from gelgenie.segmentation.helper_functions.segments import complete_model_config
 
 training_folder = os.path.abspath(os.path.join(__file__, os.path.pardir))
 defaults_folder = os.path.join(training_folder, 'config_files', 'defaults')
@@ -14,64 +15,101 @@ global_default_config = toml.load(os.path.join(defaults_folder,
                                                'global_defaults.toml'))
 
 
+# settings with no global default (their absence means something), and the config section they belong to
+settings_without_defaults = {'dir_val_img': 'data', 'dir_val_mask': 'data'}
+
+user_default_configs = {'matthew': 'MA_default.toml', 'gertrude': 'GZB_default.toml'}
+
+
 def get_user_config(user):
     """
-    Loads default user config for specified user.
-    :param user: Currently only kiros or matthew
+    Loads a user's default config from the defaults folder.
+    :param user: User name, one of the keys of `user_default_configs`
     :return: Dictionary of training parameters
     """
-    if user == 'kiros':
-        kwargs = toml.load(os.path.join(defaults_folder,
-                                        'KK_default.toml'))
-    elif user == 'matthew':
-        kwargs = toml.load(os.path.join(defaults_folder,
-                                        'MA_default.toml'))
-    else:
-        raise RuntimeError(f'User {user} not recognized')
-
-    return kwargs
+    if user not in user_default_configs:
+        raise RuntimeError(f'User {user} not recognized, available users: {", ".join(user_default_configs)}')
+    return toml.load(os.path.join(defaults_folder, user_default_configs[user]))
 
 
 def cli_sort_and_classify(params):
     """
-    Sorts all CLI inputs into their respective parameter sub-dictionaries.
+    Sorts CLI inputs into the config sections they belong to, as laid out in the global defaults.
     :param params: CLI params (no inner dictionaries)
-    :return: Sorted parameters dictionary with sub-dictionaries
+    :return: Parameters dictionary with one sub-dictionary per section, plus any top-level settings
     """
-    new_param_dict = defaultdict(dict)
+    sorted_params = {}
     for key, val in params.items():
-        for root_key, root_content in global_default_config.items():
-            if isinstance(root_content, dict):
-                if key in root_content:
-                    new_param_dict[root_key][key] = val
+        if key in global_default_config and not isinstance(global_default_config[key], dict):
+            sorted_params[key] = val  # top-level setting, e.g. experiment_name or base_dir
+            continue
+        sections = [root_key for root_key, root_content in global_default_config.items()
+                    if isinstance(root_content, dict) and key in root_content]
+        if key in settings_without_defaults:
+            sections = [settings_without_defaults[key]]
+        if not sections:
+            raise RuntimeError(f'CLI option {key} does not match any setting in the global defaults.')
+        sorted_params.setdefault(sections[0], {})[key] = val
+    return sorted_params
+
+
+def merge_configs(*configs):
+    """
+    Merges configs key by key, so a later config only overrides the settings it actually contains.
+    Nested sections (e.g. [training.scheduler_specs]) are merged the same way.  No input is modified.
+    :param configs: Parameter dictionaries, from lowest to highest priority
+    :return: New merged parameters dictionary
+    """
+    merged = {}
+    for config in configs:
+        for key, val in config.items():
+            if key == 'model' and isinstance(val, dict) and isinstance(merged.get(key), dict):
+                merged[key] = _merge_model_sections(merged[key], val)
+            elif isinstance(val, dict) and isinstance(merged.get(key), dict):
+                merged[key] = merge_configs(merged[key], val)
             else:
-                new_param_dict[key] = val
-    return new_param_dict
+                merged[key] = copy.deepcopy(val)
+    return merged
+
+
+def _merge_model_sections(lower, higher):
+    """
+    Merges two [model] sections.  `segments` and `classes` both describe the output channels, so a config that sets
+    only one of them replaces both: e.g. segments = ["well"] in a parameter config overrides classes = 3 from a
+    user default config, instead of clashing with it.
+    """
+    lower = dict(lower)
+    if 'segments' in higher and 'classes' not in higher:
+        lower.pop('classes', None)
+    if 'classes' in higher and 'segments' not in higher:
+        lower.pop('segments', None)
+    return merge_configs(lower, higher)
+
+
+def _check_defined(params, section=None):
+    for key, val in params.items():
+        if isinstance(val, dict):
+            _check_defined(val, key)
+        elif isinstance(val, str) and 'UNDEFINED' in val:
+            raise RuntimeError(f'{key} in {section} needs to be defined.' if section else f'{key} needs to be defined.')
 
 
 def apply_defaults(params):
     """
-    Applies default parameter values to any that are missing in the input dictionary.
+    Fills in default values for any settings missing from the input dictionary.  Neither the input nor
+    the global defaults are modified.
     :param params: Full parameters dictionary
-    :return: Full parameters dictionary with defaults applied if any were missing
+    :return: New parameters dictionary with defaults applied
     """
-    new_params = copy.copy(global_default_config)
-
-    for root_key, root_content in new_params.items():
-        if isinstance(root_content, dict):
-            new_params[root_key].update(params[root_key])
-        else:
-            if root_key in params:
-                new_params[root_key] = params[root_key]
-
-    for root_key, root_content in new_params.items():
-        if isinstance(root_content, dict):
-            for inner_key, inner_content in root_content.items():
-                if isinstance(inner_content, str) and 'UNDEFINED' in inner_content:
-                    raise RuntimeError('%s in %s needs to be defined.' % (inner_key, root_key))
-        else:
-            if isinstance(root_content, str) and 'UNDEFINED' in root_content:
-                raise RuntimeError('%s needs to be defined.' % root_key)
+    new_params = merge_configs(global_default_config, params)
+    _check_defined(new_params)
+    # segments and classes are filled in from each other and checked (see helper_functions.segments)
+    try:
+        new_params['model'] = complete_model_config(new_params['model'])
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
+    # the damper needs one value per class, so its default depends on the number of classes
+    new_params['training'].setdefault('class_loss_weight_damper', [1.0] * new_params['model']['classes'])
     return new_params
 
 
@@ -82,36 +120,28 @@ def environment_checks(params):
     :param params: Input parameters dictionary
     :return: None
     """
-    import torch
-
     if 'dir_train_mask' not in params['data'] or 'dir_train_img' not in params['data']:
         raise RuntimeError('Need to specify training input and mask file paths')
 
-    if ('dir_val_mask' not in params['data'] or 'dir_val_img' not in params['data']) and params['data'][
-        'split_training_dataset'] is False:
+    data = params['data']
+    if data['split_training_dataset']:
+        if data.get('dir_val_img') or data.get('dir_val_mask'):
+            raise RuntimeError('Cannot both request a training dataset split and provide validation image/mask folders')
+        data['dir_val_img'], data['dir_val_mask'] = [], []  # the validation set is taken from the training folder
+    elif 'dir_val_img' not in data or 'dir_val_mask' not in data:
+        # an empty list is allowed, and trains without a validation set
         raise RuntimeError('Need to specify validation input/mask folders or enable training dataset split')
 
-    if ('dir_val_mask' in params['data'] or 'dir_val_img' in params['data']) and params['data'][
-        'split_training_dataset'] is True:
-        raise RuntimeError('Cannot both request a training dataset split and provide validation image/mask folders')
+    damper = params['training']['class_loss_weight_damper']
+    if len(damper) != params['model']['classes']:
+        raise RuntimeError(f'class_loss_weight_damper has {len(damper)} values, but the model has '
+                           f'{params["model"]["classes"]} classes: give one value per class.')
 
-    # Checks if number of workers exceed available threads when using EDDIE, and if so fixes the issue
-    if params['processing']['base_hardware'] == "EDDIE" and params['processing']['device'] == "GPU":
-        if params['data']['num_workers'] > params['processing']['pe']:
-            params['data']['num_workers'] = params['processing']['pe']
-            rprint(f"[bold magenta]Number of workers ({params['data']['num_workers']}) specified exceeds "
-                   f"number of CPU cores ({params['processing']['pe']}),",
-                   "It has been lowered to match the requested core count.[/bold magenta]")
-
-    # Alerts user if GPU is selected but is unavailable, and automatically switches to CPU
-    if params['processing']['device'].lower() == "gpu":
-        if not torch.cuda.is_available():
-            params['processing']['device'] = 'cpu'
-            rprint("[bold magenta]GPU specified but cuda is unavailable, CPU will be used instead[/bold magenta]")
+    # the device is picked when training starts (devices.select_device), with a fallback if it is unavailable
 
     if params['data']['padding'] is False and int(params['data']['batch_size']) != 1:
         rprint(
-            f'[bold magenta]Image padding normalisation switched off but batch_size set to {params["batch_size"]}, now set to 1[/bold magenta]')
+            f'[bold magenta]Image padding normalisation switched off but batch_size set to {params["data"]["batch_size"]}, now set to 1[/bold magenta]')
         params['data']['batch_size'] = 1
 
     if (params['model']['model_name'] == 'UNetPlusPlus' or params['model']['model_name'] == 'UNet') and \

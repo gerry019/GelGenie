@@ -1,0 +1,72 @@
+# The same run as c2026_from_scratch.toml (the settings of Gertrude's C2026 3-class model, from random weights), but with
+# smart batching: images of similar size share a batch and are only padded to the largest image of that batch.
+# This halves the training time on an Apple Silicon Mac.  All other settings are identical.
+# Run with: gelseg_train --parameter_config <this file>
+
+experiment_name = "c2026_from_scratch_smart_batching_dec_2026"
+base_dir = "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/models"
+
+[processing]
+base_hardware = "MA_mac"   # Label for where training runs, saved with the run config
+device = "MPS"
+
+[data]
+n_channels = 1
+batch_size = 2
+num_workers = 1
+val_percent = 10     # not used: the validation folders are given below
+dir_train_img = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/images"]
+dir_train_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/masks"]
+dir_val_img = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/val_images"]
+dir_val_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/val_masks"]
+split_training_dataset = false
+apply_augmentations = true
+padding = true
+individual_padding = false
+smart_batching = true     # the only difference from c2026_from_scratch.toml
+weak_augmentations = false
+minmax_norm = false
+
+[model]
+model_name = "smp_unet"
+classes = 3     # background, band, well
+in_channels = 1
+encoder_name = "resnet18"
+
+[training]
+loss = ["dice", "crossentropy"]
+loss_component_weighting = [1, 1]
+class_loss_weighting = false
+class_loss_weight_damper = [1.0, 1.0, 1.0]
+lr = 1e-4
+epochs = 1000
+grad_scaler = true     # as in C2026, but has no effect on MPS, which trains in float32
+load_checkpoint = false     # new run, from random weights
+optimizer_type = "adam"
+scheduler_type = "CosineAnnealingWarmRestarts"
+save_checkpoint = true
+checkpoint_frequency = 1
+model_cleanup_frequency = 5
+model_cleanup_metric = "Mean Band-Well Dice Score"   # called "Dice Score" in the C2026 config
+wandb_track = true
+wandb_entity = "gertrude-university-of-malta"
+wandb_project = "digital-discovery-paper"
+
+[training.scheduler_specs]
+restart_period = 100

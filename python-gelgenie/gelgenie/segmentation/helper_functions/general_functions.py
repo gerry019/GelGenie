@@ -6,74 +6,6 @@ import glob
 import os
 import re
 from rich.table import Table
-import rich_click as click
-import subprocess
-import shutil
-from gelgenie.segmentation.helper_functions.stat_functions import load_statistics
-
-
-@click.command()
-@click.option('--loc', default='/exports/csce/eddie/eng/groups/DunnGroup/matthew/models_gelgenie',
-              help='server source directory', show_default=True)
-@click.option('--name', '-n', help='experiment folder')
-@click.option('--server', default='eddie', help='server name', show_default=True)
-@click.option('--out', default='/Users/matt/Desktop/', help='output directory', show_default=True)
-@click.option('--verbose', is_flag=True)
-@click.option('--pull_last_epoch_results', '-pl', is_flag=True)
-@click.option('--pull_best_epoch_results', '-pb', is_flag=True)
-def pull_server_data(loc, name, server, out, verbose, pull_last_epoch_results, pull_best_epoch_results):
-    data_contents = ['training_logs/metric_plots.pdf', 'training_logs/training_stats.csv', 'time_log.txt',
-                     'config.toml', 'model_summary.txt', 'model_structure.txt']
-
-    data_combined = '{'
-    for d in data_contents:
-        data_combined = data_combined + d + ','
-    data_combined = data_combined[:-1]
-    data_combined += '}'
-
-    data_combined = os.path.join(loc, name, data_combined)
-    out_folder = os.path.join(out, name)
-    results_folder = os.path.join(out_folder, 'training_logs')
-    samples_folder = os.path.join(out_folder, 'segmentation_samples')
-
-    create_dir_if_empty(out_folder, results_folder, samples_folder)
-
-    command = 'scp %s:%s %s' % (server, data_combined, out_folder)
-    if verbose:
-        print('Command run:', command)
-    process = subprocess.Popen(command,
-                               shell=True,
-                               stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE)
-    stdout, stderr = process.communicate()
-
-    if verbose:
-        print(stdout)
-        print(stderr)
-    for stats_file in ['metric_plots.pdf', 'training_stats.csv']:
-        shutil.move(os.path.join(out_folder, stats_file), os.path.join(results_folder, stats_file))
-
-    if pull_last_epoch_results:
-        summary_file = load_statistics(results_folder, 'training_stats.csv', config='pd')  # loads model training stats
-        load_epoch = len(summary_file['Training Loss'])
-        epoch_file = os.path.join(loc, name, 'segmentation_samples', f"sample_epoch_{load_epoch}*.pdf")
-        command = 'scp %s:%s %s' % (server, epoch_file, samples_folder)
-        process = subprocess.Popen(command,
-                                   shell=True,
-                                   stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE)
-        stdout, stderr = process.communicate()
-
-    if pull_best_epoch_results:
-        summary_file = load_statistics(results_folder, 'training_stats.csv', config='pd')  # loads model training stats
-        load_epoch = summary_file['Dice Score'].idxmax() + 1
-        epoch_file = os.path.join(loc, name, 'segmentation_samples', f"sample_epoch_{load_epoch}*.pdf")
-        command = 'scp %s:%s %s' % (server, epoch_file, samples_folder)
-        process = subprocess.Popen(command,
-                                   shell=True,
-                                   stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE)
-        stdout, stderr = process.communicate()
 
 
 def create_summary_table(title, columns, col_colors, data):
@@ -97,13 +29,12 @@ def create_summary_table(title, columns, col_colors, data):
 
 def create_dir_if_empty(*directories):
     """
-    Creates a directory if it doesn't exist.
-    :param directories: Single filepath or list of filepaths.
+    Creates each directory (and any missing parents) if it doesn't exist yet.
+    :param directories: One or more folder paths.
     :return: None
     """
     for directory in directories:
-        if not os.path.exists(directory):
-            os.makedirs(directory)
+        os.makedirs(directory, exist_ok=True)
 
 
 def extract_image_names_from_folder(folder, sorted=True, recursive=False):
@@ -123,6 +54,11 @@ def extract_image_names_from_folder(folder, sorted=True, recursive=False):
         filenames.sort(key=lambda s: [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', s)])
 
     return filenames
+
+
+def image_stem(path):
+    """Image name without folder and extension (used to pair images with masks and to name outputs)."""
+    return os.path.splitext(os.path.basename(path))[0]
 
 
 def index_converter(ind, images_per_row, double_indexing=True):

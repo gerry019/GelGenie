@@ -1,53 +1,69 @@
-experiment_name = "MA_unet_internal_testing"  # configuration name
-base_dir = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/segmentation_models'
+# Matthew's default training config (use with: gelseg_train -u matthew ...)
+# The same settings as Gertrude's defaults (GZB_default.toml, from the C2026 3-class model), pointed at the local copy of
+# the zenodo_oct_2026 data and run on the M3 Max.
+
+experiment_name = "MA_3class_unet"  # configuration name
+base_dir = "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/models"
 
 [processing]
-base_hardware = "MA_mac"   # Where the program is run [EDDIE/PC]
-device = "GPU"    # Which processor is used [GPU/CPU]
-pe = 1          # How many parallel environments (cores) needed
+base_hardware = "MA_mac"   # Label for where training runs, saved with the run config
+device = "GPU"    # Apple Silicon (MPS) on the Mac
 
 [data]
-n_channels = 1 # channels to output to model
-batch_size = 1  # Batch size for dataloader
-num_workers = 1 # parallel threads to use to speed up data processing
-dir_train_mask = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/dummy_set/masks_train'
-dir_train_img = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/dummy_set/images_train'
-
-#dir_train_mask = ['/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/dummy_set/masks_train',
-#    '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/maximal_set/lsdb_gels/masks',
-#    '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/maximal_set/matthew_gels/masks',
-#    '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/maximal_set/matthew_gels_2/masks']
-
-#dir_train_img = ['/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/dummy_set/images_train',
-#    '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/maximal_set/lsdb_gels/images',
-#    '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/maximal_set/matthew_gels/images',
-#    '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/maximal_set/matthew_gels_2/images']
-
-dir_val_img = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/dummy_set/images_val'
-dir_val_mask = '/Users/matt/Documents/PhD/research_output/Automatic_Gel_Analyzer/data/processed_gels/dummy_set/masks_val'
+n_channels = 1
+batch_size = 2
+num_workers = 1
+val_percent = 10
+dir_train_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/masks"]
+dir_train_img = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/images"]
+dir_val_img = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/val_images"]
+dir_val_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/val_masks"]
 split_training_dataset = false
 apply_augmentations = true
-padding = false # pads all image with zeros to same size to allow for a batch size higher than 1
-individual_padding = true
+padding = true
+individual_padding = false
+weak_augmentations = false
+minmax_norm = false
 
 [model]
-model_name = 'smp_unet'   # model architecture name
-classes = 2     # Number of possible segmentation classes
-encoder_name = 'resnet18'
+model_name = "smp_unet"
+classes = 3     # background, band, well
+in_channels = 1
+encoder_name = "resnet18"
+
 [training]
-loss = ['dice', 'unet_weighted_crossentropy']
-#loss_component_weighting = [0.5, 1.0]
-#class_loss_weighting = true
-#class_loss_weight_damper = [1.0, 0.5]
-lr = 1e-5       # learning rate
-epochs = 2     # Number of epochs to run
-grad_scaler = false     # Use mixed precision for faster training
-load_checkpoint = false    # Load model from a .pth file (Bool/epoch ID)
-optimizer_type = 'adam' # Use adam optimizer
-scheduler_type = 'CosineAnnealingWarmRestarts'  # No scheduler is used
-save_checkpoint = true # Whether model checkpoints are saved
-checkpoint_frequency = 1 # How often checkpoints are saved (per epoch)
-model_cleanup_frequency = 20 # How often old checkpoints are deleted (in epochs)
-wandb_track = false # Whether to track training with wandb
+loss = ["dice", "crossentropy"]
+loss_component_weighting = [1, 1]
+class_loss_weighting = false
+class_loss_weight_damper = [1.0, 1.0, 1.0]
+lr = 1e-4
+epochs = 1000
+grad_scaler = true     # float16 on CUDA GPUs only; the Mac (MPS) trains in float32
+optimizer_type = "adam"
+scheduler_type = "CosineAnnealingWarmRestarts"
+save_checkpoint = true
+checkpoint_frequency = 1
+model_cleanup_frequency = 5
+model_cleanup_metric = "Mean Band-Well Dice Score"
+wandb_track = true
+wandb_entity = "gertrude-university-of-malta"
+wandb_project = "digital-discovery-paper"
+
 [training.scheduler_specs]
 restart_period = 100

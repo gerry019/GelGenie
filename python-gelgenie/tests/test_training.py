@@ -1,0 +1,264 @@
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Training: losses, one-epoch smoke runs on CPU, resuming, and Apple Silicon (MPS) support."""
+
+import numpy as np
+import pytest
+import tifffile
+import toml
+import torch
+import torch.nn.functional as F
+
+from conftest import synthetic_mask
+from gelgenie.segmentation.evaluation.predict import unpad_slices
+from gelgenie.segmentation.training.devices import TrainingDevice
+from gelgenie.segmentation.training.losses import dice_loss
+from gelgenie.segmentation.training import environment_setup as es
+
+
+def test_dice_loss_is_zero_for_a_perfect_prediction():
+    mask = torch.from_numpy(synthetic_mask().astype(np.int64))[None]
+    one_hot = F.one_hot(mask, 3).permute(0, 3, 1, 2).float()
+    assert dice_loss(one_hot, one_hot).item() == pytest.approx(0.0, abs=1e-5)
+
+
+def test_dice_loss_hand_calculated_value():
+    # one 2x2 image, 2 classes.  Class 0: prediction 1 pixel, truth 2 pixels, overlap 1 -> Dice 2/3.
+    # Class 1: prediction 3 pixels, truth 2 pixels, overlap 2 -> Dice 4/5.  Loss = 1 - mean = 1 - 11/15.
+    true = torch.tensor([[[[1., 1.], [0., 0.]], [[0., 0.], [1., 1.]]]])
+    pred = torch.tensor([[[[1., 0.], [0., 0.]], [[0., 1.], [1., 1.]]]])
+    assert dice_loss(pred, true).item() == pytest.approx(1 - 11 / 15, abs=1e-5)
+
+
+def make_trainer(image_dir, mask_dir, num_classes, base_dir, device='cpu', segments=None, model=None, **training):
+    from gelgenie.segmentation.training.core_training import TrainingHandler
+    config = {'experiment_name': 'run', 'base_dir': str(base_dir),
+              'processing': {'base_hardware': 'PC', 'device': device},
+              'data': {'dir_train_img': str(image_dir), 'dir_train_mask': str(mask_dir),
+                       'dir_val_img': str(image_dir), 'dir_val_mask': str(mask_dir), 'num_workers': 0},
+              'model': {'model_name': 'dummy', 'classes': num_classes, **(model or {})},
+              'training': {'epochs': 1, 'wandb_track': False, **training}}
+    if segments:
+        config['model'] = {'model_name': 'dummy', 'segments': segments}
+    params = es.apply_defaults(config)
+    es.environment_checks(params)
+    return TrainingHandler(experiment_name=params['experiment_name'], base_dir=params['base_dir'],
+                           training_parameters=params['training'], processing_parameters=params['processing'],
+                           data_parameters=params['data'], model_parameters=params['model'])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize('num_classes', [2, 3])
+def test_one_epoch_on_cpu_with_default_settings(make_gel_set, tmp_path, num_classes):
+    image_dir, mask_dir, _ = make_gel_set(num_classes=num_classes)
+    trainer = make_trainer(image_dir, mask_dir, num_classes, tmp_path / 'runs')
+    trainer.full_training()
+    run = tmp_path / 'runs' / 'run'
+    assert (run / 'checkpoints' / 'checkpoint_epoch_1.pth').exists()
+    assert (run / 'training_logs' / 'training_stats.csv').exists()
+
+
+@pytest.mark.slow
+def test_training_runs_without_wandb_installed(make_gel_set, tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, 'wandb', None)  # makes 'import wandb' fail, as if it were not installed
+    monkeypatch.delitem(sys.modules, 'gelgenie.segmentation.training.core_training', raising=False)
+    image_dir, mask_dir, _ = make_gel_set(num_classes=2)
+    make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs').full_training()
+
+
+@pytest.mark.slow
+def test_resume_continues_from_the_checkpoint(make_gel_set, tmp_path):
+    import pandas as pd
+    image_dir, mask_dir, _ = make_gel_set(num_classes=2)
+    make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs').full_training()
+    resumed = make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs', load_checkpoint=1, epochs=2)
+    assert resumed.current_epoch == 2
+    resumed.full_training()
+    logs = list((tmp_path / 'runs' / 'run' / 'training_logs').glob('training_stats_resumed_from_1_*.csv'))
+    assert len(logs) == 1 and pd.read_csv(logs[0])['Epoch'].tolist() == [2]
+
+
+mps = pytest.mark.skipif(not torch.backends.mps.is_available(), reason='needs Apple Silicon (MPS)')
+
+
+@pytest.mark.mps
+@mps
+def test_gpu_request_uses_mps_on_apple_silicon(tmp_path):
+    config = {'experiment_name': 'run', 'base_dir': 'runs', 'processing': {'base_hardware': 'PC', 'device': 'GPU'},
+              'data': {'dir_train_img': 'i', 'dir_train_mask': 'm', 'dir_val_img': 'vi', 'dir_val_mask': 'vm'},
+              'model': {'model_name': 'smp_unet', 'classes': 3}, 'training': {}}
+    params = es.apply_defaults(config)
+    es.environment_checks(params)
+    assert params['processing']['device'].lower() in ('gpu', 'mps')
+
+
+@pytest.mark.mps
+@mps
+@pytest.mark.parametrize('loss', ['crossentropy', 'unet_weighted_crossentropy'])
+def test_training_step_on_mps(make_gel_set, tmp_path, loss):
+    image_dir, mask_dir, _ = make_gel_set(num_classes=3)
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', device='mps', loss=['dice', loss],
+                           class_loss_weight_damper=[1.0, 1.0, 1.0])
+    assert trainer.device.torch_device.type == 'mps'
+    metrics = trainer.train_epoch(1)
+    assert np.isfinite(metrics['Training Loss'])
+
+
+@pytest.mark.slow
+def test_training_records_new_metric_names_and_stage(make_gel_set, tmp_path):
+    import pandas as pd
+    image_dir, mask_dir, _ = make_gel_set(num_classes=3)
+    make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs').full_training()
+    log = pd.read_csv(tmp_path / 'runs' / 'run' / 'training_logs' / 'training_stats.csv')
+    for column in ('Mean Band-Well Dice Score', 'Merged Foreground Dice Score', 'Band Dice Score', 'Well Dice Score',
+                   'Validation Loss', 'Training Loss', 'Stage', 'Epoch'):
+        assert column in log, column
+    assert log['Stage'].tolist() == [0]
+    assert (tmp_path / 'runs' / 'run' / 'config.toml').exists()
+
+
+@pytest.mark.slow
+def test_well_only_model_trains_on_band_and_well_masks(make_gel_set, tmp_path):
+    import pandas as pd
+    image_dir, mask_dir, _ = make_gel_set(num_classes=3)
+    trainer = make_trainer(image_dir, mask_dir, None, tmp_path / 'runs', segments=['well'])
+    assert trainer.net.n_classes == 2
+    sample = trainer.train_loader.dataset[0]
+    on_disk = tifffile.imread(sorted(mask_dir.glob('*.tif'))[0])
+    assert (sample['mask'].numpy()[unpad_slices(sample)] == (on_disk == 2)).all()  # wells are 1, bands background
+    trainer.full_training()
+    run = tmp_path / 'runs' / 'run'
+    log = pd.read_csv(run / 'training_logs' / 'training_stats.csv')
+    assert 'Well Dice Score' in log and 'Band Dice Score' not in log
+    assert toml.load(run / 'config.toml')['model']['segments'] == ['well']
+    assert torch.load(run / 'checkpoints' / 'checkpoint_epoch_1.pth')['segments'] == ['well']
+
+
+@pytest.mark.slow
+def test_resume_keeps_the_wandb_id(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(num_classes=2)
+    first = make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs')
+    first.full_training()
+    resumed = make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs', load_checkpoint=1, epochs=2)
+    assert resumed.wandb_id == first.wandb_id
+    restarted = make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs', load_checkpoint=1, epochs=2,
+                             restart_wandb=True)
+    assert restarted.wandb_id != first.wandb_id
+
+
+@pytest.mark.slow
+def test_fine_tuning_starts_a_new_stage(make_gel_set, tmp_path):
+    import pandas as pd
+    from gelgenie.segmentation.helper_functions.training_logs import load_training_logs, select_epoch
+    image_dir, mask_dir, _ = make_gel_set(num_classes=2)
+    run = tmp_path / 'runs' / 'run'
+    make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs').full_training()
+
+    fine_tuned = make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs', load_checkpoint=1, epochs=3, fine_tune=True,
+                              lr=3e-4)
+    assert (fine_tuned.stage, fine_tuned.current_epoch) == (1, 2)
+    assert fine_tuned.optimizer.param_groups[0]['lr'] == 3e-4  # the config's rate, not the checkpoint's
+    fine_tuned.full_training()
+    logs = list((run / 'training_logs').glob('training_stats_fine_tune_1_from_1_*.csv'))
+    assert len(logs) == 1 and pd.read_csv(logs[0])['Stage'].tolist() == [1, 1]
+    assert torch.load(run / 'checkpoints' / 'checkpoint_epoch_3.pth', map_location='cpu')['stage'] == 1
+    assert (run / 'config_from_epoch_1.toml').exists()
+
+    # a plain resume of a fine-tuned checkpoint stays in its stage
+    resumed = make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs', load_checkpoint=3, epochs=4)
+    assert resumed.stage == 1
+    resumed.full_training()
+    assert load_training_logs(str(run))['Stage'].tolist() == [0, 1, 1, 1]
+    assert select_epoch(str(run), 'best') in (2, 3, 4)
+
+
+def test_fine_tune_without_a_checkpoint_raises(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(num_classes=2)
+    with pytest.raises(RuntimeError, match='load_checkpoint'):
+        make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs', fine_tune=True)
+
+
+# ---------------------------------------------------------------- devices
+
+def test_gpu_request_falls_back_to_cpu(monkeypatch):
+    from gelgenie.segmentation.training import devices
+    monkeypatch.setattr(torch.cuda, 'is_available', lambda: False)
+    monkeypatch.setattr(torch.backends.mps, 'is_available', lambda: False)
+    monkeypatch.setattr(devices, '_import_xla', lambda: None)
+    for requested in ('GPU', 'tpu', 'mps'):
+        assert devices.select_device(requested).kind == 'cpu'
+    with pytest.raises(RuntimeError):
+        devices.select_device('quantum')
+
+
+@mps
+def test_gpu_request_picks_mps_without_cuda(monkeypatch):
+    from gelgenie.segmentation.training import devices
+    monkeypatch.setattr(torch.cuda, 'is_available', lambda: False)
+    assert devices.select_device('gpu').torch_device.type == 'mps'
+
+
+@pytest.fixture
+def fake_tpu(monkeypatch):
+    """A stand-in torch_xla that runs on the CPU and records what the training code asks of it."""
+    import contextlib
+    import sys
+    import types
+    calls = {'sync': 0, 'autocast': 0, 'save': 0}
+
+    @contextlib.contextmanager
+    def autocast(device):
+        calls['autocast'] += 1
+        yield
+
+    def save(state, path):
+        calls['save'] += 1
+        torch.save(state, path)
+
+    torch_xla = types.ModuleType('torch_xla')
+    torch_xla.device = lambda: torch.device('cpu')
+    torch_xla.sync = lambda: calls.__setitem__('sync', calls['sync'] + 1)
+    torch_xla.amp = types.ModuleType('torch_xla.amp')
+    torch_xla.amp.autocast = autocast
+    torch_xla.core = types.ModuleType('torch_xla.core')
+    torch_xla.core.xla_model = types.ModuleType('torch_xla.core.xla_model')
+    torch_xla.core.xla_model.save = save
+    for name, module in {'torch_xla': torch_xla, 'torch_xla.amp': torch_xla.amp, 'torch_xla.core': torch_xla.core,
+                         'torch_xla.core.xla_model': torch_xla.core.xla_model}.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    return calls
+
+
+def test_tpu_request_uses_torch_xla(fake_tpu):
+    from gelgenie.segmentation.training.devices import select_device
+    device = select_device('TPU')
+    assert device.kind == 'xla' and device.mixed_precision and device.grad_scaler is None
+    assert 'bfloat16' in str(device)
+
+
+@pytest.mark.slow
+def test_one_epoch_on_a_stand_in_tpu(make_gel_set, tmp_path, fake_tpu):
+    image_dir, mask_dir, _ = make_gel_set(num_classes=3)
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', device='tpu')
+    trainer.full_training()
+    batches = len(trainer.train_loader) + len(trainer.val_loader)
+    assert fake_tpu['autocast'] == len(trainer.train_loader)
+    assert fake_tpu['sync'] == batches  # once per training step and per validation batch
+    assert fake_tpu['save'] == 1
+    assert (tmp_path / 'runs' / 'run' / 'checkpoints' / 'checkpoint_epoch_1.pth').exists()
+
+
+def test_mps_memory_is_only_released_for_a_new_batch_shape_when_much_is_in_use(monkeypatch):
+    device, released, in_use = TrainingDevice('cpu'), [], [90]
+    device.kind = 'mps'
+    monkeypatch.setattr(torch.mps, 'driver_allocated_memory', lambda: in_use[0])
+    monkeypatch.setattr(torch.mps, 'recommended_max_memory', lambda: 120)
+    monkeypatch.setattr(torch.mps, 'empty_cache', lambda: released.append(True))
+    device.free_unused_memory((2, 1, 64, 64))
+    device.free_unused_memory((2, 1, 64, 64))  # same shape: its memory is reused
+    assert len(released) == 1
+    in_use[0] = 10
+    device.free_unused_memory((2, 1, 32, 32))
+    assert len(released) == 1

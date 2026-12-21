@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2021-2023 University of Edinburgh
+# SPDX-FileCopyrightText: The GelGenie Authors
+# SPDX-License-Identifier: Apache-2.0
+
+"""
+Figures written during training: metric curves (plot_stats) and example validation segmentations
+(visualise_segmentation).
+"""
+
+import numpy as np
+from matplotlib import pyplot as plt
+from matplotlib.colors import ListedColormap
+import os
+
+
+def plot_stats(stats_dict, keynames, experiment_log_dir, filename):
+
+    plot_filename = os.path.join(experiment_log_dir, filename)
+
+    num_plots = 0
+    valid_keys = []
+    for key in keynames:  # checks to see if any illegal keywords have been provided
+        if all(metric in stats_dict for metric in key):
+            num_plots += 1
+            valid_keys.append(key)
+
+    f, ax = plt.subplots(num_plots, 1, figsize=(10, 7))
+
+    if not isinstance(ax, np.ndarray):  # hacky, better fix?
+        ax = [ax]
+
+    for ind, key in enumerate(valid_keys):
+        for metric in key:
+            ax[ind].plot(stats_dict['Epoch'], stats_dict[metric], label=metric, linestyle='--', marker='o')
+        ax[ind].set_xlabel('Epoch')
+        ax[ind].legend()
+    plt.tight_layout()
+    plt.savefig(plot_filename)
+    plt.close(f)
+
+
+def visualise_segmentation(image, mask_pred, mask_true, epoch_number, dice_score, segmentation_path,
+                           optional_name=None):
+    """
+    Prepares a matplotlib plot comparing a segmentation prediction with the true mask.
+    :param image: image tensor
+    :param mask_pred: mask prediction tensor (expected one-hot [C,H,W], C=3)
+    :param mask_true: true mask tensor (expected one-hot [C,H,W], C=3)
+    :param epoch_number: current epoch number
+    :param dice_score: dice score for current epoch
+    :param segmentation_path: directory path for output of segmentation images
+    :param optional_name: Optional name to append to output file
+    :return: Numpy arrays of image, mask prediction, super-imposed mask and true mask
+    """
+    # Custom colormap: black, red, green, depending if a 2 or 3 class model
+    num_classes = mask_pred.shape[0]
+    all_colors = ['black', 'red', 'green']
+    colors = all_colors[:num_classes]
+    custom_cmap = ListedColormap(colors)
+    
+    n_channels = 1 if len(image.shape) == 2 else 3
+    if n_channels == 1:
+        height = image.size(dim=0)
+        width = image.size(dim=1)
+        image_array = image.detach().squeeze().cpu().numpy()
+    elif n_channels == 3:
+        height = image.size(dim=1)
+        width = image.size(dim=2)
+        image_array = np.transpose(image.detach().squeeze().cpu().numpy(), (1, 2, 0))  # tensor [C,H,W] to array [H,W,C]
+
+    # Convert predicted/true masks to NumPy (multi-channel)
+    mask_pred_array_multichannel = mask_pred.detach().squeeze().cpu().numpy()   # [C,H,W]
+    mask_true_array_multichannel = mask_true.detach().squeeze().cpu().numpy()   # [C,H,W]
+
+    # Build class-index maps (0=bg, 1=bands, 2=wells)
+    mask_pred_array = np.argmax(mask_pred_array_multichannel, axis=0).astype(np.uint8)  # [H,W]
+    mask_true_array = np.argmax(mask_true_array_multichannel, axis=0).astype(np.uint8)  # [H,W]
+
+    # Superimposed RGB (red=bands, green=wells, else original image)
+    combi_mask_array = np.zeros((height, width, 3))  # np array [H, W, C]
+    for i in range(height):
+        for j in range(width):
+            if mask_pred_array[i][j] == 1:  # class 1: bands
+                combi_mask_array[i][j] = [1, 0, 0]  # red
+            elif num_classes > 2 and mask_pred_array[i][j] == 2:  # class 2: wells (3-class only)
+                combi_mask_array[i][j] = [0, 1, 0]  # green
+            else:  # Background
+                if n_channels == 1:  # image_array [H,W] / grayscale
+                    combi_mask_array[i][j] = np.repeat(image_array[i][j], 3)  # Copies grayscale value to RGB channels
+                elif n_channels == 3:  # image_array [H,W,C] / RGB
+                    combi_mask_array[i][j] = image_array[i][j]  # Copies RGB channel values all at once
+    fig, axs = plt.subplots(nrows=1, ncols=4, figsize=(10, 5))
+
+    if n_channels == 1:
+        axs[0].imshow(image_array, cmap='gray')
+    else:
+        axs[0].imshow(image_array)
+
+    # Show class-index predictions with custom colormap (black, red, green)
+    axs[1].imshow(mask_pred_array, cmap=custom_cmap, vmin=0, vmax=num_classes - 1)
+    axs[1].set_title('Mask Prediction')
+
+    axs[2].imshow(combi_mask_array)
+    axs[2].set_title('Superimposed\nMask Prediction')
+
+    # Show class-index ground truth with same custom colormap
+    axs[3].imshow(mask_true_array, cmap=custom_cmap, vmin=0, vmax=num_classes - 1)
+    axs[3].set_title('True Mask')
+
+    plt.setp(plt.gcf().get_axes(), xticks=[], yticks=[])  # remove ticks
+
+    # Prints out  dice score for bands, wells and foreground
+    if isinstance(dice_score, dict):  # Checks for a dictionary
+        metrics_str = ", ".join([f"{k}: {v:.3f}" for k, v in dice_score.items()]) # Joins into a string, separated by a comma
+        title_text = f"Example Validation Image from Epoch {epoch_number} (Dice – {metrics_str})"
+    else:
+        title_text = f"Example Validation Image from Epoch {epoch_number} (Dice: {dice_score:.3f})"
+
+    fig.suptitle(title_text, fontsize=14, wrap = True) # To be on multiple lines
+
+    plt.tight_layout()
+
+    plt.savefig(os.path.join(segmentation_path, f'sample_epoch_{epoch_number}_{optional_name}.pdf'), dpi=300)
+    plt.close(fig)
+
+    # For saving un-thresholded mask predictions
+    # mask_pred_array = np.transpose(mask_pred_array, (1, 2, 0))  # C, H, W to H, W, C
+    # np.save(str(Path(segmentation_path + f'/epoch{epoch_number}_mask_pred')), mask_pred_array)
+
+    return image_array, mask_pred_array, combi_mask_array, mask_true_array

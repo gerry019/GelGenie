@@ -20,11 +20,10 @@ two independent components:
 
 ### Current development context
 
-This checkout is a **fork** (`origin = gerry019/GelGenie`, Gertrude's fork). Since the last upstream
-commit by Matthew (`23fae2f`, Jul 2025), Gertrude extended GelGenie to **3-class segmentation**
-(background / bands / **wells**) so that lanes can eventually be anchored to gel wells. That work is
-functional but partly incomplete on the Java side and carries some leftover debug code — see
-[Known issues](#known-issues) and `ROADMAP.md`.
+The repo is being developed towards **GelGenie 2.0.0**, which adds **3-class segmentation** (background / bands /
+**wells**) and lane organisation. This checkout is a fork (`origin = gerry019/GelGenie`) of `mattaq31/GelGenie`; its work
+will be merged back upstream. The Java side still has gaps: see [Known issues](#known-issues-confirmed-dont-rediscover)
+and `ROADMAP.md`. Write docs for 2.0.0 as it is now, without notes on how earlier versions differed.
 
 ## Repository layout
 
@@ -42,19 +41,42 @@ functional but partly incomplete on the Java side and carries some leftover debu
 
 Package root is `python-gelgenie/gelgenie/`, split into:
 
-- **`classical_tools/`** — non-ML segmentation (watershed / multi-Otsu), mostly legacy.
+- **`classical_tools/`** — non-ML segmentation (watershed / multi-Otsu), the classical baseline in evaluation.
 - **`segmentation/`** — the deep-learning core:
   - `networks/` — U-Net / MONAI model gateways (`model_configure`).
-  - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep.
-  - `training/` — `core_training.py` (`TrainingHandler`), setup helpers, and a large
-    `config_files/` tree of TOML configs.
-  - `evaluation/` — inference/eval (`core_functions.py`), the standalone `gel_analysis.py` lane
-    pipeline, and the `quick_seg` CLI.
-  - `helper_functions/`, `checkpoint_handling/` (2→3-class transfer-learning scripts),
-    `bioimage_io_handling/`, `nnunet_scripting_analysis/`.
+  - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep,
+    `smart_batching.py` (`smart_batching = true`: batch similar sizes, pad per batch; off by default).
+  - `training/` — `core_training.py` (`TrainingHandler`), `devices.py` (all CPU/CUDA/MPS/TPU differences), `losses.py`
+    (soft Dice loss, U-Net weight map), setup helpers, and a large
+    `config_files/` tree of TOML configs (`defaults/`, and `specific_models/` with `nat_comms_2025_configs/` and
+    the new `three_class_2027/`).
+  - `evaluation/` — the evaluation library and the `quick_seg` CLI (`__init__.py`). `core_functions.py` has the
+    pipelines: `evaluate()` (scores, figures, tables) and `segment()` (no masks). The older
+    `segment_and_quantitate` / `segment_and_plot` interface is deprecated and lives in `legacy_paper_functions.py`,
+    only for the paper scripts. Each model's label and
+    confidence maps are only saved with `model_outputs=True` (`quick_seg --model_outputs`), one folder per gel:
+    `per_model/<model>/<dataset>/<gel>/`. The simplest `quick_seg` use is in the README (Quick start). The building blocks are
+    `models.py` (`Method`, `load_model`, classical and precomputed methods), `test_sets.py` (`GelSet`,
+    `select_gel_sets`, presets such as `main`), `predict.py`, `tables.py`
+    (per-image, mean ± SD and per-dataset tables) and `run_folder.py` (named runs, `run_info.toml`). New comparison
+    scripts should be thin wrappers over these (see `gelgenie/scripts/gertrude_thesis_regen_results.py`).
+  - `metrics/`: `segmentation_metrics.py` (evaluation metrics, see below) and `validation_dice.py` (Dice logged during
+    training).
+  - `plotting/`: `evaluation_figures.py` (overlays, error maps, label and confidence maps) and `training_figures.py`
+    (metric curves, example validation segmentations).
+  - `lane_analysis/`: organises segmented bands into lanes and estimates sizes from a ladder. `lanes.py` finds lanes from
+    wells or from band positions, `ladder.py` does the sizes, `reports.py` the outputs, `run_lane_analysis.py` is the CLI.
+  - `helper_functions/`: `segments.py` (what a model segments, see below), `training_logs.py` (logs, `best` epochs),
+    `two_three_class_model_converter.py` (2→3-class transfer learning), `general_functions.py` (image listing, folders,
+    rich tables; imported by many paper scripts, so keep it in place).
+- **`model_packaging/`** — `export_model` CLI (TorchScript/ONNX for QuPath) and `bioimage_io/`
+  (BioImage.IO/DeepImageJ packaging + ImageJ macros). Export is due a review alongside the QuPath side.
+- **`legacy/`** — reference-only code, **excluded from the installed package** (`pyproject.toml`) and not
+  maintained: `data_scripts/` (incl. the `data_split.py` that moves files on import), `eddie/`,
+  `nnunet_scripting_analysis/`, `notebook_testing_and_evaluation/`. Never import these to "test" them.
 
-Sibling non-package dirs (`paper_figure_generation/`, `other_visualizations/`, `prototype_frontend/`)
-are reproducibility/scratch material, not part of the installed package.
+Sibling non-package dirs: `tests/` (pytest suite, see below) and `figures_and_plots/` (`nat_comms_2025_figures/` = the original paper's
+analysis, `other_visualizations/`) is reproducibility material, not part of the installed package.
 
 ### Install & run
 
@@ -63,8 +85,8 @@ are reproducibility/scratch material, not part of the installed package.
 pip install -e python-gelgenie
 ```
 
-Packaging lives in `pyproject.toml` (dependencies, extras `wandb`/`onnx`/`plotting`/`all`, entry points);
-`requirements.txt` holds the exact tested pins. Keep the two in step. Requires Python 3.12+.
+Packaging lives in `pyproject.toml` (dependencies with minimum versions, extras `wandb`/`onnx`/`plotting`/`all`/`dev`,
+entry points). There is no `requirements.txt`. Requires Python 3.12+.
 
 CLI entry points:
 
@@ -72,13 +94,30 @@ CLI entry points:
 |------------------|--------------------------------------------|
 | `gelseg_train`   | Train a segmentation model                 |
 | `quick_seg`      | Run inference / evaluation on a folder     |
-| `pull_model`     | Fetch model/server data                    |
 | `export_model`   | Export a model (e.g. to TorchScript)       |
-| `gen_eddie_qsub` | Generate an EDDIE-cluster batch script     |
+
+**Tests:** `pip install -e ".[dev]"` then `pytest` from `python-gelgenie/` (~30 s, synthetic gels only). Rules
+are in `tests/README.md`: tests write only to `tmp_path`, never import modules wholesale, and known bugs are
+**left failing** (no xfail/skip): the red tests are the current bug list. CI: `.github/workflows/python-tests.yml`
+(CPU, skips `needs_data`). Real-model checks: `pytest tests/test_real_model.py --model-dir ... --data-dir ...`.
 
 **Training is TOML-config-driven.** Configs live under `segmentation/training/config_files/`.
 Parameters are merged in priority order: **CLI flags > `--parameter_config` > `--user_default_config`
-> `global_defaults.toml`**. Note the paper configs contain hardcoded EDDIE-cluster absolute paths.
+> `global_defaults.toml`**. Sections are merged key by key (`environment_setup.merge_configs`). The paper configs
+(`nat_comms_2025_configs/`) contain hardcoded EDDIE-cluster absolute paths; training has no other EDDIE-specific
+settings (the batch tools are in `legacy/eddie/`).
+
+**Devices:** `device = "gpu"` uses CUDA, or MPS on Apple Silicon; `"tpu"` uses `torch_xla` (Colab and Google Cloud
+TPU VMs). Every device difference lives in `training/devices.py`; the training loop has no device branches. TPU runs
+are only checked by hand (tests use a stand-in `torch_xla`). wandb is optional; set `wandb_project`/`wandb_entity`
+in the config.
+
+**Training stages and 'best' epochs:** starting from a checkpoint with `fine_tune = true` begins a new stage (the first
+run is stage 0). A plain resume stays in the checkpoint's stage. Each log row has a `Stage` column, and each session
+writes its own `training_logs/training_stats*.csv`. `helper_functions/training_logs.py` reads all of them and
+translates old column names (`Dice Score` → `Mean Band-Well Dice Score`). `select_epoch` / `model_eval_load` accept an
+epoch number, `best` (latest fine-tuning round), `best_all_stages` or `best_from_<N>`. Every `best` option only considers
+epochs with a saved checkpoint and maximises validation Mean Band-Well Dice.
 
 ## Java component (`qupath-gelgenie/`)
 
@@ -96,8 +135,8 @@ A standalone Gradle project (its own wrapper) implementing a QuPath extension. K
   a **DJL/TorchScript** path).
 - **`djl_processing/`** — Deep Java Library translators & transforms (`GelSegmentationTranslator`,
   `NnUNetSegmentationTranslator`, `ChannelSquisher`, `ImageInvert`, `DivisibleSizePad`, `MpsSupport`).
-- **`tools/`** — `SegmentationMap` (export label images), `BandSorter` (group bands into lanes via
-  X-overlap sweep, assign `LaneID`/`BandID`), comparators `CentroidCompareX` / `LaneBandCompare`,
+- **`tools/`** — `SegmentationMap` (export label images), `BandSorter` (group bands into lanes from
+  wells or by DBSCAN, assign `LaneID`/`BandID`/`WellID`, repair split bands), comparators `CentroidCompareX` / `LaneBandCompare`,
   `ImageTools` (pixel extraction).
 - **`graphics/EmbeddedBarChart.java`** — band-volume bar charts & intensity histograms.
 
@@ -106,7 +145,7 @@ A standalone Gradle project (its own wrapper) implementing a QuPath extension. K
 ```bash
 cd qupath-gelgenie
 ./gradlew build        # produces build/libs/qupath-gelgenie-<version>.jar (shadow/fat jar)
-./gradlew test         # runs the JUnit 5 suite (currently just GelGenieClassesTest)
+./gradlew test         # runs the JUnit 5 suite (`GelGenieClassesTest`, `GelMeasurementsTest`)
 ```
 
 - Targets **QuPath 0.7.0** (`settings.gradle.kts`), via plugin
@@ -148,16 +187,28 @@ root **`catalog.json`**, which QuPath's Extension Manager reads to install/updat
 
 ## 3-class model status (bands / wells / background)
 
-Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Gertrude threaded a `num_classes`
-parameter through both components (models default to 2 for backward compatibility).
+Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Both components take a
+`num_classes` / `classes` parameter (default 2).
 
+- **Python — `segments`:** a model's `[model]` config may say what its output channels after the background are:
+  `segments = ["band"]`, `["well"]` or `["band", "well"]` (`helper_functions/segments.py`). Old configs only give
+  `classes`, read as 2 → `["band"]` and 3 → `["band", "well"]`. Masks on disk always use the shared labels above.
+  The dataset converts them to the model's labels (for a well-only model, wells become 1 and bands background), and
+  evaluation converts predictions back. `segments` is saved in `config.toml`, in checkpoints and in
+  `<export>_info.json` next to exported models (the QuPath side does not read it yet).
+- **Python — evaluation metrics:** a model is scored only on the classes it segments, in separate groups: `band`,
+  `well`, and for band + well models `mean_band_well` (the mean of the two class values) and `merged_foreground`
+  (bands and wells as one class). Dice, recall and Hausdorff distances are NaN when the ground truth lacks the class,
+  and precision is NaN without predictions. Means skip NaN and report n. Training validation keeps its own eps convention
+  (an empty class scores 1), so old logs stay comparable.
 - **Python:** dataloaders, augmentations, training metrics (per-class Dice), visualisation, and the
-  `gel_analysis.py` lane pipeline support 3 classes.
+  lane analysis support 3 classes.
 - **Java — works:** the **DJL/TorchScript** inference path splits the output into separate
   **"Gel Band"** and **"Well"** annotation classes (distinct colours; `BandID` vs `WellID`).
-- **Java — does NOT yet work:** the **OpenCV/ONNX** path is still hardcoded to 2 classes; and wells
-  never reach the **data table, charts, or export** (all band-only). Treat wells as "created but
-  downstream-dead" until the roadmap work lands.
+- **Java — lanes:** `BandSorter.LabelBands` runs after every detection. It anchors lanes to wells when there are any and
+  otherwise clusters bands with DBSCAN. The exported segmentation map includes wells.
+- **Java — does NOT yet work:** the **OpenCV/ONNX** path is still hardcoded to 2 classes, and wells
+  never reach the **data table or charts** (band-only).
 
 ## Conventions
 
@@ -188,22 +239,15 @@ parameter through both components (models default to 2 for backward compatibilit
 ## Known issues (confirmed; don't rediscover)
 
 **Python**
-- `segmentation/training/core_training.py`: left-in `DEBUG:` `rprint(...)` + `sys.stdout.flush()`
-  lines (e.g. 436, 452, 468, 543, 553); W&B hardcoded to `entity='gertrude-university-of-malta'`,
-  `project='Wells'` (lines 144/148).
-- `segmentation/evaluation/gel_analysis.py:257`: blocking `input()` for ladder sizes — hangs batch
-  runs. Lane clustering is **one-well-per-lane**, not DBSCAN.
-- `segmentation/checkpoint_handling/*.py`: hardcoded Colab `sys.path`/paths.
-- `segmentation/evaluation/core_functions.py` `segment_and_plot`: hardcodes band/well colours,
-  ignoring the passed arguments.
-- `gelgenie_catalog_creation.py:24`: writes to a hardcoded `/Users/matt/Desktop/catalog.json`.
+- `segmentation/lane_analysis`: with wells, bands outside every well's lane are not measured (only counted in the report);
+  the QuPath `BandSorter` groups them into extra lanes instead.
+- Regenerating the paper's evaluation runs (`figures_and_plots/nat_comms_2025_figures/*_eval.py`) now writes the new
+  output layout (`metrics/<group>/...`). The plotting scripts that read the old per-metric CSVs
+  (`metrics/<metric>.csv`) still work on the old run folders, but not on new ones.
 
 **Java**
-- `GelGenie.java:53`: leftover `System.err.println("GelGenie.installExtension HIT")` debug print.
 - `models/ModelRunner.java` OpenCV path (~194-262): hardcoded 2-class; 3-class models only work via
   DJL.
-- `ui/TableController.java:470`: band-only filter — wells excluded from quantitation/table.
+- `ui/TableController.java:462`: band-only filter — wells excluded from quantitation/table.
 - `tools/LaneBandCompare.java`: sorts on `BandID` only; doesn't understand `WellID`.
 - `num_classes` relies on the registry JSON field with no validation/UI surface (silently 2).
-- `settings.gradle.kts` 0.6.0→0.7.0 bump is currently **uncommitted**; `catalog.json` still declares
-  `version_range.min: v0.6.0`.

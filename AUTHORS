@@ -80,8 +80,9 @@ DAUNet (MIT, as declared in its README)
     https://github.com/Shujaat123/DAUNet
     Copied with small changes in networks/DAUNet/models_DAUNet.py.
 
-Pytorch-UNet (GPL-3.0; scheduled for removal)
+Pytorch-UNet (GPL-3.0; removed)
     https://github.com/milesial/Pytorch-UNet
-    Copied or adapted in networks/UNets/unet_parts.py,
-    networks/UNets/model_gateway.py (milesial_UNet) and
-    helper_functions/dice_score.py.
+    No longer used. The copied milesial_UNet model and networks/UNets/unet_parts.py
+    were removed in December 2026, and helper_functions/dice_score.py was replaced
+    by new Dice code (metrics/validation_dice.py, metrics/segmentation_metrics.py,
+    training/losses.py).
