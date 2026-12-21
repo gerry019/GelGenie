@@ -46,7 +46,8 @@ Package root is `python-gelgenie/gelgenie/`, split into:
 - **`segmentation/`** — the deep-learning core:
   - `networks/` — U-Net / MONAI model gateways (`model_configure`).
   - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep.
-  - `training/` — `core_training.py` (`TrainingHandler`), setup helpers, and a large
+  - `training/` — `core_training.py` (`TrainingHandler`), `devices.py` (all CPU/CUDA/MPS/TPU differences), setup
+    helpers, and a large
     `config_files/` tree of TOML configs (`defaults/`, and `specific_models/` with `nat_comms_2025_configs/` and
     the new `three_class_2027/`).
   - `evaluation/` — inference/eval (`core_functions.py`), the standalone lane pipelines
@@ -90,6 +91,18 @@ Parameters are merged in priority order: **CLI flags > `--parameter_config` > `-
 > `global_defaults.toml`**. Sections are merged key by key (`environment_setup.merge_configs`). The paper configs
 (`nat_comms_2025_configs/`) contain hardcoded EDDIE-cluster absolute paths; training has no other EDDIE-specific
 settings (the batch tools are in `legacy/eddie/`).
+
+**Devices:** `device = "gpu"` uses CUDA, or MPS on Apple Silicon; `"tpu"` uses `torch_xla` (Colab and Google Cloud
+TPU VMs). Every device difference lives in `training/devices.py`; the training loop has no device branches. TPU runs
+are only checked by hand (tests use a stand-in `torch_xla`). wandb is optional; set `wandb_project`/`wandb_entity`
+in the config.
+
+**Training stages and 'best' epochs:** starting from a checkpoint with `fine_tune = true` begins a new stage (the first
+run is stage 0). A plain resume stays in the checkpoint's stage. Each log row has a `Stage` column, and each session
+writes its own `training_logs/training_stats*.csv`. `helper_functions/training_logs.py` reads all of them and
+translates old column names (`Dice Score` → `Mean Band-Well Dice Score`). `select_epoch` / `model_eval_load` accept an
+epoch number, `best`, `best_last_stage` or `best_from_<N>`. Every `best` option only considers epochs with a saved
+checkpoint and maximises validation Mean Band-Well Dice.
 
 ## Java component (`qupath-gelgenie/`)
 
@@ -199,9 +212,6 @@ parameter through both components (models default to 2 for backward compatibilit
 ## Known issues (confirmed; don't rediscover)
 
 **Python**
-- `segmentation/training/core_training.py`: left-in `DEBUG:` `rprint(...)` + `sys.stdout.flush()`
-  lines (e.g. 436, 452, 468, 543, 553); W&B hardcoded to `entity='gertrude-university-of-malta'`,
-  `project='Wells'` (lines 144/148).
 - `segmentation/evaluation/quantitative_analysis_well_*.py`: prompt with `input()` for the ladder lane and
   sizes unless `--non_interactive` is passed; the two scripts duplicate most of their code. The well-guided
   one clusters **one well per lane**; the well-independent one uses DBSCAN on band x-centroids.
