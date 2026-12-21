@@ -16,7 +16,7 @@ authors = [
     { name = "Kiros Kwan" },
     { name = "Filip Bušić" },
 ]
-# Minimums follow the versions the package is tested with (exact pins are in requirements.txt).
+# Minimums follow the versions the package is tested with.
 dependencies = [
     "torch>=2.15",
     "torchvision>=0.29",

@@ -17,7 +17,6 @@ To install the GelGenie python package and its dependencies in development mode:
 `pip install -e .`
 
 - This also installs all core dependencies, which are declared in `pyproject.toml`.  Optional extras are available for experiment tracking (`wandb`), ONNX export (`onnx`) and nnU-Net training plots (`plotting`), e.g. `pip install -e ".[wandb,onnx]"`, or `pip install -e ".[all]"` for everything.
-- `requirements.txt` lists the exact package versions we test with, in case you need to reproduce that environment.
 - Install the dependencies with pip rather than conda, since mixing the two can load duplicate copies of libraries such as OpenMP.
 - The above process will allow you to import the gelgenie functions anywhere, as well as access the CLI commands.  Any changes you make to the code will be immediately reflected in the package.
 

@@ -68,8 +68,8 @@ analysis, `other_visualizations/`) is reproducibility material, not part of the 
 pip install -e python-gelgenie
 ```
 
-Packaging lives in `pyproject.toml` (dependencies, extras `wandb`/`onnx`/`plotting`/`all`, entry points);
-`requirements.txt` holds the exact tested pins. Keep the two in step. Requires Python 3.12+.
+Packaging lives in `pyproject.toml` (dependencies with minimum versions, extras `wandb`/`onnx`/`plotting`/`all`/`dev`,
+entry points). There is no `requirements.txt`. Requires Python 3.12+.
 
 CLI entry points:
 
