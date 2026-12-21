@@ -82,6 +82,18 @@ def model_multi_augment_predict_and_process(model, image):
     return mask, ordered_mask, conf_map
 
 
+def symmetric_hausdorff(boundary_a, boundary_b, image_shape):
+    """
+    Symmetric Hausdorff distance between two point sets.  Returns 0 if both are empty, and the image diagonal (the
+    largest possible distance) if only one is, rather than the infinity scipy gives for an empty set.
+    """
+    if len(boundary_a) == 0 and len(boundary_b) == 0:
+        return 0.0
+    if len(boundary_a) == 0 or len(boundary_b) == 0:
+        return float(np.hypot(*image_shape[:2]))
+    return max(directed_hausdorff(boundary_a, boundary_b)[0], directed_hausdorff(boundary_b, boundary_a)[0])
+
+
 def save_model_output(output_folder, model_name, image_name, labelled_image):
     """
     Saves labelled model output to file.
@@ -197,12 +209,15 @@ def save_annotated_output(output_folder, model_name, image_name, rgb_labels, met
     Saves  every segmentation output (image) with a small text box showing the primary performance metrics.
     Only outputted for ML models (not classical methods).
     """
-    # Pull latest metric values for this image (according to the model being tested, as multiple models can be run at once)
-    band_dice      = metrics_dict["Band Dice Score"][image_name][-1]
-    well_dice = metrics_dict["Well Dice Score"][image_name][-1] if metrics_dict["Well Dice Score"][image_name] else float('nan')
-    fg_f1          = metrics_dict["Foreground F1"][image_name][-1]
-    precision_fg   = metrics_dict["Precision"][image_name][-1]
-    recall_fg      = metrics_dict["Recall"][image_name][-1]
+    # Pull this model's metric values for this image (metrics_dict[metric][image][model])
+    def metric(name):
+        return metrics_dict[name][image_name].get(model_name, float('nan'))
+
+    band_dice      = metric("Band Dice Score")
+    well_dice      = metric("Well Dice Score")
+    fg_f1          = metric("Foreground F1")
+    precision_fg   = metric("Precision")
+    recall_fg      = metric("Recall")
     
     # Prepare tiny text block
     textstr = (
@@ -363,6 +378,7 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
                                image_names=image_names)
     dataloader = DataLoader(dataset, shuffle=False, batch_size=1, num_workers=0, pin_memory=True)
 
+    models, model_names = list(models), list(model_names)  # extended below; leave the caller's lists untouched
     if run_classical_techniques:
         models.extend(['watershed', 'multiotsu'])
         model_names.extend(['watershed', 'multiotsu'])
@@ -402,7 +418,10 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
 
 
     for metric in all_metrics:
-        metrics_dict[metric] = defaultdict(list)
+        metrics_dict[metric] = defaultdict(dict)  # metrics_dict[metric][image_name][model_name] = value
+
+    def record(metric, image_name, model_name, value):
+        metrics_dict[metric][image_name][model_name] = value.item() if hasattr(value, 'item') else value
 
     # preparing model outputs, including separation of different bands and labelling
     for im_index, batch in tqdm(enumerate(dataloader), total=len(dataloader)):
@@ -439,8 +458,7 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
                     torch_mask, mask, confidence_map = model_multi_augment_predict_and_process(model, batch['image'])
                 else:
                     torch_mask, mask, confidence_map = model_predict_and_process(model, batch['image'])
-                num_classes = torch_mask.shape[1] # For multi-class segmentation
-                torch_one_hot = F.one_hot(torch_mask.argmax(dim=1), num_classes).permute(0, 3, 1, 2).float()
+                torch_one_hot = F.one_hot(torch_mask.argmax(dim=1), torch_mask.shape[1]).permute(0, 3, 1, 2).float()
 
                 torch_one_hot = torch_one_hot[:, :, pad_h1:-pad_h2, pad_w1:-pad_w2]  # unpads model outputs
                 mask = mask[:, pad_h1:-pad_h2, pad_w1:-pad_w2]
@@ -448,8 +466,11 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
                 if confidence_map is not None:
                     confidence_map = confidence_map[pad_h1:-pad_h2, pad_w1:-pad_w2]
 
-            num_classes = torch_one_hot.shape[1] # To cater for different segmentation model output
-            gt_one_hot = F.one_hot(gt_mask.long(), num_classes).permute(0, 3, 1, 2).float()
+            # classes this method outputs: 2 for classical methods, nnU-Net and 2-class models, which are scored
+            # against the foreground (bands and wells merged) rather than the full ground truth
+            method_classes = torch_one_hot.shape[1]
+            method_gt = gt_mask.long() if method_classes > 2 else (gt_mask > 0).long()
+            gt_one_hot = F.one_hot(method_gt, method_classes).permute(0, 3, 1, 2).float()
 
             # dice score calculation
             dice_score = multiclass_dice_coeff(torch_one_hot[:, 1:, ...],
@@ -462,17 +483,17 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
             
             # Per-class dice scores (only for 3-class ML models)
             if mname not in ['watershed', 'multiotsu'] and mname not in nnunet_model_names:
-                if num_classes >= 2:
+                if method_classes >= 2:
                     dice_band = multiclass_dice_coeff(torch_one_hot[:, 1:2, ...], # Batch , channel, height and width, only change is the channel
                                                       gt_one_hot[:, 1:2, ...],
                                                       reduce_batch_first=False).cpu().numpy()
                                                     
-                    metrics_dict['Band Dice Score'][image_name].append(dice_band)
-                if num_classes >= 3:    
+                    record('Band Dice Score', image_name, mname, dice_band)
+                if method_classes >= 3:
                     dice_well = multiclass_dice_coeff(torch_one_hot[:, 2:3, ...],
                                                       gt_one_hot[:, 2:3, ...],
                                                       reduce_batch_first=False).cpu().numpy()
-                    metrics_dict['Well Dice Score'][image_name].append(dice_well)
+                    record('Well Dice Score', image_name, mname, dice_well)
                 
             display_dice_scores.append('Dice Score: %.3f' % dice_score)
 
@@ -518,7 +539,7 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
                 pred_labels = mask.argmax(axis=0).flatten()
     
                 classes_to_eval = [(1, "Band")]
-                if num_classes >= 3:
+                if method_classes >= 3:
                     classes_to_eval.append((2, "Well"))
 
                 for cls_id, cls_name in classes_to_eval:
@@ -547,13 +568,13 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
                         f1_cls = 2 * precision_cls * recall_cls / (precision_cls + recall_cls)
         
                     # Store metrics
-                    metrics_dict[f"{cls_name} TP"][image_name].append(tp_cls)
-                    metrics_dict[f"{cls_name} FP"][image_name].append(fp_cls)
-                    metrics_dict[f"{cls_name} FN"][image_name].append(fn_cls)
-                    metrics_dict[f"{cls_name} TN"][image_name].append(tn_cls)
-                    metrics_dict[f"{cls_name} Precision"][image_name].append(precision_cls)
-                    metrics_dict[f"{cls_name} Recall"][image_name].append(recall_cls)
-                    metrics_dict[f"{cls_name} F1"][image_name].append(f1_cls)
+                    record(f"{cls_name} TP", image_name, mname, tp_cls)
+                    record(f"{cls_name} FP", image_name, mname, fp_cls)
+                    record(f"{cls_name} FN", image_name, mname, fn_cls)
+                    record(f"{cls_name} TN", image_name, mname, tn_cls)
+                    record(f"{cls_name} Precision", image_name, mname, precision_cls)
+                    record(f"{cls_name} Recall", image_name, mname, recall_cls)
+                    record(f"{cls_name} F1", image_name, mname, f1_cls)
 
 
             # Hausdorff distance calculation here
@@ -561,13 +582,10 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
             ground_truth_boundary = np.argwhere(find_boundaries(gt_one_hot[:, 1:, ...].cpu().numpy().squeeze().astype(int), mode="outer"))
             prediction_boundary = np.argwhere(find_boundaries(torch_one_hot[:, 1:, ...].cpu().numpy().squeeze().astype(int), mode="outer"))
 
-            # Compute distance - since it's directed, need to compute twice and take max
-            d1 = directed_hausdorff(ground_truth_boundary, prediction_boundary)[0]
-            d2 = directed_hausdorff(prediction_boundary, ground_truth_boundary)[0]
-            hausdorff_distance = max(d1, d2)
+            hausdorff_distance = symmetric_hausdorff(ground_truth_boundary, prediction_boundary, np_image.shape)
 
             for metric, value in zip(metrics_for_zip, [dice_score, dice_score_multi, tn, fp, fn, tp, precision, recall, f1, hausdorff_distance]):
-                metrics_dict[metric][image_name].append(value)
+                record(metric, image_name, mname, value)
 
             # direct model plotting
             if mname == 'watershed':
@@ -584,9 +602,9 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
             save_segmentation_map(output_folder, mname, image_name, mask, confidence_map=confidence_map, band_colour=band_colour, well_colour=well_colour)
 
             if mname not in ['watershed', 'multiotsu'] and mname not in nnunet_model_names:
-                save_annotated_output(output_folder, mname, image_name, rgb_labels, metrics_dict, num_classes=num_classes)
+                save_annotated_output(output_folder, mname, image_name, rgb_labels, metrics_dict, num_classes=method_classes)
        
-        gt_labels, _ = ndi.label(gt_one_hot.numpy().squeeze().argmax(axis=0))
+        gt_labels, _ = ndi.label(gt_mask.numpy().squeeze() > 0)
         gt_rgb_labels = label2rgb(gt_labels, image=np_image)
 
         # comparison plotting
@@ -599,10 +617,8 @@ def segment_and_quantitate(models, model_names, input_folder, mask_folder, outpu
         value = metrics_dict[key]
         if not value or all(len(v) == 0 for v in value.values()):
             continue # For metrics that are not included in the classical methods, skip that CSV
-        pd_data = pd.DataFrame.from_dict(value, orient='index')
-        pd_data.columns = model_names
-        if len(pd_data) == 1: # this solves issues with computing mean when only one image is present
-            pd_data = pd_data.map(lambda x: x.item() if isinstance(x, (np.ndarray,)) else x)
+        pd_data = pd.DataFrame.from_dict(value, orient='index').astype(float)
+        pd_data = pd_data[[m for m in model_names if m in pd_data.columns]]  # keeps the requested model order
         pd_data.loc['mean'] = pd_data.mean()
         pd_data.to_csv(os.path.join(output_folder, 'metrics', '%s.csv' % key), mode='w', header=True, index=True, index_label='Image')
 
@@ -631,6 +647,7 @@ def segment_and_plot(models, model_names, input_folder, output_folder, minmax_no
                            percentile_norm=percentile_norm, invert_images=invert_images, image_names=image_names)
     dataloader = DataLoader(dataset, shuffle=False, batch_size=1, num_workers=0, pin_memory=True)
 
+    models, model_names = list(models), list(model_names)  # extended below; leave the caller's lists untouched
     if run_classical_techniques:
         models.extend(['watershed', 'multiotsu'])
         model_names.extend(['watershed', 'multiotsu'])
@@ -698,7 +715,7 @@ def segment_and_plot(models, model_names, input_folder, output_folder, minmax_no
             rgb_labels = label2rgb(labels, image=np_image)
             all_model_outputs.append(rgb_labels)
             save_model_output(output_folder, mname, image_name, rgb_labels)
-            save_segmentation_map(output_folder, mname, image_name, mask,confidence_map=confidence_map, band_colour=(163, 106, 13), well_colour=(0, 255, 0))
+            save_segmentation_map(output_folder, mname, image_name, mask, confidence_map=confidence_map, band_colour=band_colour, well_colour=well_colour)
 
         plot_model_comparison(all_model_outputs, model_names, image_name, np_image, output_folder,
                               images_per_row, double_indexing)
