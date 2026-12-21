@@ -140,7 +140,7 @@ def test_fine_tuning_starts_a_new_stage(make_gel_set, tmp_path):
     assert resumed.stage == 1
     resumed.full_training()
     assert load_training_logs(str(run))['Stage'].tolist() == [0, 1, 1, 1]
-    assert select_epoch(str(run), 'best_last_stage') in (2, 3, 4)
+    assert select_epoch(str(run), 'best') in (2, 3, 4)
 
 
 def test_fine_tune_without_a_checkpoint_raises(make_gel_set, tmp_path):

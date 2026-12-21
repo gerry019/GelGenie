@@ -13,9 +13,9 @@ compared side by side in ``comparison_table.md``.
 ground-truth wells count as background for them, as in the masks they were trained on. Compare them with
 3-class models on the Band rows; their well and foreground rows are left out of the comparison table.
 
-``--epoch best`` picks, among the epochs that have a saved checkpoint, the one with the highest validation
-Mean Band-Well Dice in the training logs (fine-tuned models can carry their parent's log rows, whose checkpoints are
-elsewhere). ``best_last_stage`` and ``best_from_<N>`` restrict this to the latest fine-tuning round or to epoch N on.
+``--epoch best`` picks, among the epochs of the latest fine-tuning round that have a saved checkpoint, the one with
+the highest validation Mean Band-Well Dice in the training logs (fine-tuned models can carry their parent's log rows,
+whose checkpoints are elsewhere). ``best_all_stages`` looks across all stages, ``best_from_<N>`` from epoch N on.
 
 Re-uses the training-time pieces so preprocessing exactly matches training: ``model_eval_load`` for the
 checkpoint, ``ImageMaskDataset`` for image/mask loading, normalisation and 32-px padding, and

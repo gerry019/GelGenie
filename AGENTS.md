@@ -101,8 +101,8 @@ in the config.
 run is stage 0). A plain resume stays in the checkpoint's stage. Each log row has a `Stage` column, and each session
 writes its own `training_logs/training_stats*.csv`. `helper_functions/training_logs.py` reads all of them and
 translates old column names (`Dice Score` → `Mean Band-Well Dice Score`). `select_epoch` / `model_eval_load` accept an
-epoch number, `best`, `best_last_stage` or `best_from_<N>`. Every `best` option only considers epochs with a saved
-checkpoint and maximises validation Mean Band-Well Dice.
+epoch number, `best` (latest fine-tuning round), `best_all_stages` or `best_from_<N>`. Every `best` option only considers
+epochs with a saved checkpoint and maximises validation Mean Band-Well Dice.
 
 ## Java component (`qupath-gelgenie/`)
 

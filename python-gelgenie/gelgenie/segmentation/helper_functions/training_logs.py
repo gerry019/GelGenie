@@ -81,10 +81,10 @@ def saved_checkpoint_epochs(exp_folder):
     return epochs
 
 
-EPOCH_SPEC_HELP = ("an epoch number, 'best' (highest validation Mean Band-Well Dice among saved checkpoints), "
-                   "'best_last_stage' (the same, but only from the latest fine-tuning round, or the whole run if it "
-                   "was never fine-tuned) or 'best_from_<N>' (only from epoch N onwards, e.g. for older fine-tuned "
-                   "models whose logs have no stage information)")
+EPOCH_SPEC_HELP = ("an epoch number, 'best' (highest validation Mean Band-Well Dice among saved checkpoints of the "
+                   "latest fine-tuning round, or of the whole run if it was never fine-tuned), 'best_all_stages' "
+                   "(the same, across all training stages) or 'best_from_<N>' (only from epoch N onwards, across "
+                   "stages, e.g. for older fine-tuned models whose logs have no stage information)")
 
 
 def select_epoch(exp_folder, epoch_spec, metric=MEAN_BAND_WELL_DICE):
@@ -103,11 +103,11 @@ def select_epoch(exp_folder, epoch_spec, metric=MEAN_BAND_WELL_DICE):
         raise ValueError(f'Epoch {epoch_spec} not recognised: give {EPOCH_SPEC_HELP}.')
 
     logs = load_training_logs(exp_folder)
-    if spec == 'best_last_stage':
+    if spec == 'best':  # the latest fine-tuning round (older logs without stages are all stage 0)
         logs = logs[logs['Stage'] == logs['Stage'].max()]
     elif spec.startswith('best_from_') and spec[len('best_from_'):].isdigit():
         logs = logs[logs['Epoch'] >= int(spec[len('best_from_'):])]
-    elif spec != 'best':
+    elif spec != 'best_all_stages':
         raise ValueError(f'Epoch {epoch_spec} not recognised: give {EPOCH_SPEC_HELP}.')
 
     metric = current_metric_name(metric)

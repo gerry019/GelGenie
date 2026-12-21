@@ -14,7 +14,7 @@ An experiment folder (<base_dir>/<experiment_name>/) holds:
 
 Training stages: the first run is stage 0.  Starting from a checkpoint with fine_tune = true begins a new stage
 (1, 2, ...); a plain resume (fine_tune = false) continues the checkpoint's stage.  Every logged epoch records its
-stage, so the best epoch can be chosen from the latest fine-tuning round only ('best_last_stage').
+stage, and 'best' picks the best epoch of the latest fine-tuning round ('best_all_stages' looks across all of them).
 """
 
 import copy

@@ -59,14 +59,14 @@ def test_best_from_an_epoch_on(tmp_path):
     assert select_epoch(folder, 'best_from_4') == 5
 
 
-def test_best_last_stage_only_considers_the_latest_fine_tuning_round(tmp_path):
+def test_best_only_considers_the_latest_fine_tuning_round(tmp_path):
     first = pd.DataFrame({'Epoch': [1, 2], 'Mean Band-Well Dice Score': [0.5, 0.9], 'Stage': [0, 0]})
     fine_tune = pd.DataFrame({'Epoch': [3, 4], 'Mean Band-Well Dice Score': [0.7, 0.6], 'Stage': [1, 1]})
     folder = write_experiment(tmp_path / 'exp', {
         'training_stats.csv': first, 'training_stats_fine_tune_1_from_2_20260101_120000.csv': fine_tune},
         checkpoints=[1, 2, 3, 4])
-    assert select_epoch(folder, 'best') == 2
-    assert select_epoch(folder, 'best_last_stage') == 3
+    assert select_epoch(folder, 'best') == 3
+    assert select_epoch(folder, 'best_all_stages') == 2
 
 
 def test_unknown_epoch_option_raises(tmp_path):
