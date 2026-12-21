@@ -5,21 +5,21 @@
 """
 Evaluation pipelines: run segmentation methods on sets of gels, then score, plot and tabulate the results.
 
-  * evaluate(): with ground-truth masks.  Scores every method (helper_functions.segmentation_metrics), saves its
+  * evaluate(): with ground-truth masks.  Scores every method (metrics.segmentation_metrics), saves its
     label maps, a comparison figure per gel and the metric tables (evaluation.tables).
   * segment(): without masks.  Saves the label maps and a comparison figure per gel.
   * segment_and_quantitate() / segment_and_plot(): the older interface (pre-loaded models plus folders), kept for the
     paper scripts.  They build Methods and GelSets and call the two functions above.
 
 Building blocks, for scripts that need something else: evaluation.models (Method, load_model, classical_methods,
-precomputed_method), evaluation.test_sets (GelSet, select_gel_sets, PRESETS), evaluation.predict, evaluation.figures,
+precomputed_method), evaluation.test_sets (GelSet, select_gel_sets, PRESETS), evaluation.predict, plotting.evaluation_figures,
 evaluation.tables and evaluation.run_folder.
 
 Output layout of evaluate() (segment() writes the first two):
     figures/<dataset>/<image>.png                                             comparison figures
     per_model/<method>/<dataset>/<image>/<image>_raw_mask.tif, ...            only with model_outputs=True: every
                                                                               file one method made for one gel
-                                                                              (see figures.save_label_maps)
+                                                                              (see evaluation_figures.save_label_maps)
     metrics/<group>/per_image.csv, summary.csv, summary.md, by_dataset.csv   one folder per metric group
     comparison_table.md                                                       all groups side by side
     run_info.toml                                                             if run_info is given
@@ -34,16 +34,17 @@ from rich import print as rprint
 from tqdm import tqdm
 
 from gelgenie.segmentation.data_handling.dataloaders import ImageDataset, ImageMaskDataset
-from gelgenie.segmentation.evaluation.figures import (DEFAULT_BAND_COLOUR, DEFAULT_WELL_COLOUR, class_colours,
-                                                      display_stretch, save_comparison_figure, save_label_maps)
 from gelgenie.segmentation.evaluation.models import (classical_methods, describe, model_method, precomputed_method,
                                                      shared_preprocessing)
 from gelgenie.segmentation.evaluation.predict import predict, unpad_slices
 from gelgenie.segmentation.evaluation.run_folder import write_run_info
 from gelgenie.segmentation.evaluation.tables import comparison_markdown, write_group_tables
 from gelgenie.segmentation.evaluation.test_sets import gel_sets_from_folders
-from gelgenie.segmentation.helper_functions.segmentation_metrics import GROUPS, score_image
 from gelgenie.segmentation.helper_functions.segments import KNOWN_SEGMENTS, to_model_labels, to_shared_labels
+from gelgenie.segmentation.metrics.segmentation_metrics import GROUPS, score_image
+from gelgenie.segmentation.plotting.evaluation_figures import (DEFAULT_BAND_COLOUR, DEFAULT_WELL_COLOUR,
+                                                               class_colours, display_stretch, save_comparison_figure,
+                                                               save_label_maps)
 
 
 def classical_methods_allowed(methods, mask_classes=2):

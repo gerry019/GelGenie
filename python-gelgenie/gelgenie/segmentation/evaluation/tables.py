@@ -3,7 +3,7 @@
 
 """
 Metric tables of an evaluation run.  Each metric group (band, well, mean_band_well, merged_foreground; see
-helper_functions.segmentation_metrics) gets its own folder under metrics/:
+metrics.segmentation_metrics) gets its own folder under metrics/:
 
   * per_image.csv: one row per method and gel (method, dataset, image, then every metric);
   * summary.csv / summary.md: mean, sample SD (ddof = 1) and number of gels per method and metric (NaN values are
@@ -18,8 +18,7 @@ import os
 import numpy as np
 import pandas as pd
 
-from gelgenie.segmentation.helper_functions.segmentation_metrics import (GROUP_TITLES, GROUPS, METRIC_TITLES,
-                                                                         SUMMARY_METRICS)
+from gelgenie.segmentation.metrics.segmentation_metrics import GROUP_TITLES, GROUPS, METRIC_TITLES, SUMMARY_METRICS
 
 
 def summarise(table, metrics=SUMMARY_METRICS):

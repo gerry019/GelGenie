@@ -2,19 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """
-Dice during training: the soft Dice loss, and the Dice scores logged for each validation epoch.
+Dice scores logged for each validation epoch (the soft Dice loss itself is in training.losses).
 
 Training convention (kept from the older training logs, so old and new log rows can be compared): Dice is
 (2|A∩B| + eps) / (|A| + |B| + eps), so a class that is empty in both the prediction and the ground truth scores 1.
-Evaluation (helper_functions.segmentation_metrics) instead reports NaN when the ground truth has no pixels of a class.
+Evaluation (metrics.segmentation_metrics) instead reports NaN when the ground truth has no pixels of a class.
 
 Everything stays on the device (no .item() calls), so training and validation do not stall a TPU.
 """
 
 import torch.nn.functional as F
 
-from .segments import resolve_segments
-from .training_logs import MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE, class_dice_name
+from gelgenie.segmentation.helper_functions.segments import resolve_segments
+from gelgenie.segmentation.helper_functions.training_logs import (MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE,
+                                                                  class_dice_name)
 
 EPSILON = 1e-6
 
@@ -25,23 +26,6 @@ def _dice(pred, true):
     intersection = (pred * true).sum(dim=(-2, -1))
     total = pred.sum(dim=(-2, -1)) + true.sum(dim=(-2, -1))
     return ((2 * intersection + EPSILON) / (total + EPSILON)).mean(dim=0)
-
-
-def dice_loss(probabilities, true_one_hot):
-    """
-    Soft Dice loss for training: 1 - the mean over classes (background included) of the Dice of each class, with the
-    pixels of the whole batch pooled together.
-    :param probabilities: Softmax output, [N, C, H, W]
-    :param true_one_hot: One-hot ground truth, [N, C, H, W]
-    :return: 0-d tensor between 0 (perfect) and 1
-    """
-    if probabilities.shape != true_one_hot.shape:
-        raise ValueError(f'Dice loss inputs differ in shape: {tuple(probabilities.shape)} and '
-                         f'{tuple(true_one_hot.shape)}')
-    dims = (0, 2, 3)  # pool the batch and the pixels, keep the classes
-    intersection = (probabilities * true_one_hot).sum(dim=dims)
-    total = probabilities.sum(dim=dims) + true_one_hot.sum(dim=dims)
-    return 1 - ((2 * intersection + EPSILON) / (total + EPSILON)).mean()
 
 
 def validation_dice_scores(logits, true_masks, segments=None):

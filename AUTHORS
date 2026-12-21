@@ -84,4 +84,5 @@ Pytorch-UNet (GPL-3.0; removed)
     https://github.com/milesial/Pytorch-UNet
     No longer used. The copied milesial_UNet model and networks/UNets/unet_parts.py
     were removed in December 2026, and helper_functions/dice_score.py was replaced
-    by new Dice code (validation_dice.py, segmentation_metrics.py).
+    by new Dice code (metrics/validation_dice.py, metrics/segmentation_metrics.py,
+    training/losses.py).

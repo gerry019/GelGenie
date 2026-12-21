@@ -27,7 +27,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from skimage.segmentation import find_boundaries
 
-from .segments import KNOWN_SEGMENTS, SHARED_LABELS
+from gelgenie.segmentation.helper_functions.segments import KNOWN_SEGMENTS, SHARED_LABELS
 
 GROUPS = ('band', 'well', 'mean_band_well', 'merged_foreground')
 # metrics shown in summary tables (each group also has its raw counts, see score_class)

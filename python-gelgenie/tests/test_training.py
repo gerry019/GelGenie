@@ -12,7 +12,7 @@ import torch.nn.functional as F
 
 from conftest import synthetic_mask
 from gelgenie.segmentation.evaluation.predict import unpad_slices
-from gelgenie.segmentation.helper_functions.validation_dice import dice_loss
+from gelgenie.segmentation.training.losses import dice_loss
 from gelgenie.segmentation.training import environment_setup as es
 
 

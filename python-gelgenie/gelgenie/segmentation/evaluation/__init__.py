@@ -95,7 +95,7 @@ def segmentation_pipeline(model_and_epoch, model_folder, input_folder, output_fo
     """
     from os.path import basename, dirname, isdir, isfile, join, normpath
     from gelgenie.segmentation.evaluation.core_functions import classical_methods_allowed, evaluate, segment
-    from gelgenie.segmentation.evaluation.figures import class_colours
+    from gelgenie.segmentation.plotting.evaluation_figures import class_colours
     from gelgenie.segmentation.evaluation.models import (classical_methods, load_model, pick_device,
                                                          precomputed_method)
     from gelgenie.segmentation.evaluation.run_folder import prepare_run_folder

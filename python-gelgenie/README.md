@@ -34,9 +34,12 @@ The `gelgenie` package is organized as follows:
 - `segmentation` contains the main deep learning architectures and training systems.   Functionality is split up into folders as follows:
     - `data_handling`: Contains functions for preparing and augmenting datasets, as well as the dataset classes themselves.
     - `networks`:  Contains the main U-Net architectures.  Most networks are imported from dependencies with minor tweaks, but the setup allows for the easy addition of new custom architectures. **Thesis development version:** adds the DAUNet architecture (`networks/DAUNet`).
-    - `training`: Contains functions for training models, including the main training loop and the training configuration class.  Also contains several example configuration files.**Thesis development version:** adds three-class training support and TPU training via PyTorch/XLA (in `core_training.py`).
-    - `evaluation`: Contains functions for model inference and evaluation, along with comparisons with classical methods.**Thesis development version:** adds the well-guided and well-independent post-segmentation analysis pipelines (`quantitative_analysis_well_guided.py` and `quantitative_analysis_well_independent.py`).
-    - `helper_functions`: Contains a variety of helper functions used throughout the package such as loss functions, metrics and plotting.
+    - `training`: Contains functions for training models, including the main training loop, the losses (`losses.py`) and the training configuration class.  Also contains several example configuration files.**Thesis development version:** adds three-class training support and TPU training via PyTorch/XLA (in `core_training.py`).
+    - `evaluation`: Contains functions for model inference and evaluation, along with comparisons with classical methods.
+    - `metrics`: Segmentation metrics for evaluation (Dice, precision, recall, Hausdorff distances) and the Dice scores logged during training.
+    - `plotting`: Figures saved during evaluation (overlays, error maps, confidence maps) and training (metric curves, example segmentations).
+    - `lane_analysis` *(thesis development version)*: The well-guided and well-independent post-segmentation lane analysis pipelines (`quantitative_analysis_well_guided.py` and `quantitative_analysis_well_independent.py`).
+    - `helper_functions`: Shared helpers: what a model segments (`segments.py`), training logs and epoch selection (`training_logs.py`) and general file utilities.
     - `checkpoint_handling` *(thesis development version)*: Contains scripts for inspecting a two-class checkpoint and converting it into a three-class model for transfer learning.
 - `model_packaging` contains model exporters: TorchScript and ONNX conversion for the GelGenie QuPath extension (the `export_model` command) and BioImage.IO packaging for ImageJ/DeepImageJ (`bioimage_io`).
 - `legacy` contains older code kept for reference only and not installed with the package: dataset preparation scripts, EDDIE cluster tools, nnU-Net scripts and early scratch notebooks.  Several of these scripts move or overwrite files as soon as they are run, so read them before using them (see `legacy/README.md`).
@@ -174,12 +177,12 @@ The outputs are as described above (`model_outputs=True` is the `--model_outputs
 
 ## Post-Segmentation Analysis (Thesis Development Version)
 
-Two post-segmentation analysis pipelines are provided in `gelgenie/segmentation/evaluation`:
+Two post-segmentation analysis pipelines are provided in `gelgenie/segmentation/lane_analysis`:
 
 - `quantitative_analysis_well_guided.py` uses predicted well and band positions to organise bands into lanes. It requires three-class masks (background = 0, bands = 1, wells = 2).
 - `quantitative_analysis_well_independent.py` organises bands into lanes from band positions alone. It accepts both two-class and three-class masks (wells are ignored).
 
-Both pipelines calculate migration distances and molecular size or mass estimates, and can be run from the `gelgenie/segmentation/evaluation` directory:
+Both pipelines calculate migration distances and molecular size or mass estimates, and can be run from the `gelgenie/segmentation/lane_analysis` directory:
 
 ```
 python quantitative_analysis_well_guided.py --masks_folder path/to/masks --output_folder path/to/results

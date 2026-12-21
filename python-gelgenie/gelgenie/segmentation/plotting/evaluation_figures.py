@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """
-Figures and image files written during evaluation.  All label maps are in the shared labels (0 background, 1 band,
+Figures and image files written during evaluation (evaluation.core_functions).  All label maps are in the shared labels (0 background, 1 band,
 2 well).
 
   * save_comparison_figure: the gel, its ground truth, then each method's prediction and (with a ground truth) its

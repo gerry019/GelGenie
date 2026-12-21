@@ -37,13 +37,13 @@ from tqdm import tqdm
 from .devices import select_device
 from .training_setup import core_setup
 from ..data_handling import prep_train_val_dataloaders
-from ..helper_functions.depth_based_loss import unet_weight_map
-from ..helper_functions.display_functions import plot_stats, visualise_segmentation
 from ..helper_functions.general_functions import create_dir_if_empty, create_summary_table
 from ..helper_functions.training_logs import (MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE, class_dice_name,
                                               current_metric_name, load_training_logs)
 from ..helper_functions.segments import SHARED_LABELS, complete_model_config, to_shared_labels
-from ..helper_functions.validation_dice import as_one_hot, dice_loss, validation_dice_scores
+from ..metrics.validation_dice import as_one_hot, validation_dice_scores
+from ..plotting.training_figures import plot_stats, visualise_segmentation
+from .losses import dice_loss, unet_weight_map
 from ..networks import model_configure
 
 wandb_available = importlib.util.find_spec('wandb') is not None

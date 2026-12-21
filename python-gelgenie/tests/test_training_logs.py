@@ -10,7 +10,7 @@ import torch
 import torch.nn.functional as F
 
 from gelgenie.segmentation.helper_functions.training_logs import load_training_logs, select_epoch
-from gelgenie.segmentation.helper_functions.validation_dice import validation_dice_scores
+from gelgenie.segmentation.metrics.validation_dice import validation_dice_scores
 
 
 def write_experiment(folder, logs, checkpoints):

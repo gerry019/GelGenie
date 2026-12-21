@@ -46,8 +46,8 @@ Package root is `python-gelgenie/gelgenie/`, split into:
 - **`segmentation/`** — the deep-learning core:
   - `networks/` — U-Net / MONAI model gateways (`model_configure`).
   - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep.
-  - `training/` — `core_training.py` (`TrainingHandler`), `devices.py` (all CPU/CUDA/MPS/TPU differences), setup
-    helpers, and a large
+  - `training/` — `core_training.py` (`TrainingHandler`), `devices.py` (all CPU/CUDA/MPS/TPU differences), `losses.py`
+    (soft Dice loss, U-Net weight map), setup helpers, and a large
     `config_files/` tree of TOML configs (`defaults/`, and `specific_models/` with `nat_comms_2025_configs/` and
     the new `three_class_2027/`).
   - `evaluation/` — the evaluation library and the `quick_seg` CLI (`__init__.py`). `core_functions.py` has the
@@ -56,13 +56,17 @@ Package root is `python-gelgenie/gelgenie/`, split into:
     confidence maps are only saved with `model_outputs=True` (`quick_seg --model_outputs`), one folder per gel:
     `per_model/<model>/<dataset>/<gel>/`. The simplest `quick_seg` use is in the README (Quick start). The building blocks are
     `models.py` (`Method`, `load_model`, classical and precomputed methods), `test_sets.py` (`GelSet`,
-    `select_gel_sets`, presets such as `main`), `predict.py`, `figures.py` (overlays, error maps), `tables.py`
+    `select_gel_sets`, presets such as `main`), `predict.py`, `tables.py`
     (per-image, mean ± SD and per-dataset tables) and `run_folder.py` (named runs, `run_info.toml`). New comparison
-    scripts should be thin wrappers over these (see `gelgenie/scripts/gertrude_thesis_regen_results.py`). The
-    standalone lane pipelines (`quantitative_analysis_well_guided.py`, `quantitative_analysis_well_independent.py`)
-    also live here.
-  - `helper_functions/`: `segments.py` (what a model segments, see below), `segmentation_metrics.py` (evaluation
-    metrics), `validation_dice.py` (training Dice loss and validation Dice), `training_logs.py` (logs, `best` epochs).
+    scripts should be thin wrappers over these (see `gelgenie/scripts/gertrude_thesis_regen_results.py`).
+  - `metrics/`: `segmentation_metrics.py` (evaluation metrics, see below) and `validation_dice.py` (Dice logged during
+    training).
+  - `plotting/`: `evaluation_figures.py` (overlays, error maps, label and confidence maps) and `training_figures.py`
+    (metric curves, example validation segmentations).
+  - `lane_analysis/`: the standalone lane pipelines (`quantitative_analysis_well_guided.py`,
+    `quantitative_analysis_well_independent.py`).
+  - `helper_functions/`: `segments.py` (what a model segments, see below), `training_logs.py` (logs, `best` epochs),
+    `general_functions.py` (image listing, folders, rich tables; imported by many paper scripts, so keep it in place).
   - `checkpoint_handling/` (2→3-class transfer-learning scripts).
 - **`model_packaging/`** — `export_model` CLI (TorchScript/ONNX for QuPath) and `bioimage_io/`
   (BioImage.IO/DeepImageJ packaging + ImageJ macros). Export is due a review alongside the QuPath side.
@@ -234,7 +238,7 @@ parameter through both components (models default to 2 for backward compatibilit
 ## Known issues (confirmed; don't rediscover)
 
 **Python**
-- `segmentation/evaluation/quantitative_analysis_well_*.py`: prompt with `input()` for the ladder lane and
+- `segmentation/lane_analysis/quantitative_analysis_well_*.py`: prompt with `input()` for the ladder lane and
   sizes unless `--non_interactive` is passed; the two scripts duplicate most of their code. The well-guided
   one clusters **one well per lane**; the well-independent one uses DBSCAN on band x-centroids.
 - Regenerating the paper's evaluation runs (`figures_and_plots/nat_comms_2025_figures/*_eval.py`) now writes the new

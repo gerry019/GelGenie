@@ -21,9 +21,8 @@ from gelgenie.segmentation.evaluation.core_functions import evaluate, segment, s
 from gelgenie.segmentation.evaluation.models import classical_methods, model_method
 from gelgenie.segmentation.evaluation.run_folder import prepare_run_folder
 from gelgenie.segmentation.evaluation.test_sets import GelSet, gel_sets_from_folders, select_gel_sets
-from gelgenie.segmentation.helper_functions.segmentation_metrics import (hausdorff_distances, metric_groups,
-                                                                         score_class, score_image)
 from gelgenie.segmentation.helper_functions.segments import resolve_segments, to_model_labels, to_shared_labels
+from gelgenie.segmentation.metrics.segmentation_metrics import hausdorff_distances, metric_groups, score_class, score_image
 
 
 # ---------------------------------------------------------------- metrics

@@ -2,32 +2,15 @@
 # SPDX-FileCopyrightText: The GelGenie Authors
 # SPDX-License-Identifier: Apache-2.0
 
+"""
+Figures written during training: metric curves (plot_stats) and example validation segmentations
+(visualise_segmentation).
+"""
+
 import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.colors import ListedColormap
 import os
-
-
-def plot_img_and_mask(img, mask):
-    """
-    :param img: image file
-    :param mask: mask file
-    :return:
-    """
-    classes = mask.shape[0] if len(mask.shape) > 2 else 1
-    fig, ax = plt.subplots(1, classes + 1)
-    ax[0].set_title('Input image')
-    ax[0].imshow(img)
-    if classes > 1:
-        for i in range(classes):
-            ax[i + 1].set_title(f'Output mask (class {i + 1})')
-            # Show each class channel
-            ax[i + 1].imshow(mask[i, :, :])
-    else:
-        ax[1].set_title('Output mask')
-        ax[1].imshow(mask)
-    plt.xticks([]), plt.yticks([])
-    plt.show()
 
 
 def plot_stats(stats_dict, keynames, experiment_log_dir, filename):

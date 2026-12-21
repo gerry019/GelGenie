@@ -8,7 +8,7 @@ version = "2.0.0"
 description = "Set of tools for training and using deep learning models to carry out gel electrophoresis band segmentation using PyTorch."
 readme = "README.md"
 requires-python = ">=3.12"  # floor set by numpy, scipy and scikit-learn
-# TODO before publishing to PyPI: replace the GPL-3.0-derived helper_functions/dice_score.py (see AUTHORS) and ship LICENSE and AUTHORS in the package.
+# TODO before publishing to PyPI ship LICENSE and AUTHORS in the package.
 license = "Apache-2.0"
 authors = [
     { name = "Matthew Aquilina" },
