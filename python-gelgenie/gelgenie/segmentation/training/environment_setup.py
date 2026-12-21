@@ -97,8 +97,6 @@ def environment_checks(params):
     :param params: Input parameters dictionary
     :return: None
     """
-    import torch
-
     if 'dir_train_mask' not in params['data'] or 'dir_train_img' not in params['data']:
         raise RuntimeError('Need to specify training input and mask file paths')
 
@@ -116,11 +114,7 @@ def environment_checks(params):
         raise RuntimeError(f'class_loss_weight_damper has {len(damper)} values, but the model has '
                            f'{params["model"]["classes"]} classes: give one value per class.')
 
-    # Alerts user if GPU is selected but is unavailable, and automatically switches to CPU
-    if params['processing']['device'].lower() == "gpu":
-        if not torch.cuda.is_available():
-            params['processing']['device'] = 'cpu'
-            rprint("[bold magenta]GPU specified but cuda is unavailable, CPU will be used instead[/bold magenta]")
+    # the device is picked when training starts (devices.select_device), with a fallback if it is unavailable
 
     if params['data']['padding'] is False and int(params['data']['batch_size']) != 1:
         rprint(
