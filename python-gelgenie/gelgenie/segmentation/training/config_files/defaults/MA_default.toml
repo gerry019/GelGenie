@@ -3,7 +3,7 @@
 # the zenodo_oct_2026 data and run on the M3 Max.
 
 experiment_name = "MA_3class_unet"  # configuration name
-base_dir = "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/trained_models"
+base_dir = "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/models"
 
 [processing]
 base_hardware = "MA_mac"   # Label for where training runs, saved with the run config
