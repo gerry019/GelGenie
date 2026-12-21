@@ -31,6 +31,7 @@ def real_paths(request):
 def test_best_epoch_checkpoint_exists_and_loads(real_paths):
     model_dir, _ = real_paths
     model = model_eval_load(str(model_dir), 'best')
+    assert model.n_classes == len(model.segments) + 1
     assert model.n_classes == toml.load(model_dir / 'config.toml')['model']['classes']
 
 
@@ -41,5 +42,5 @@ def test_band_dice_on_labelled_test_gels(real_paths, request, tmp_path):
     output = tmp_path / 'out'
     segment_and_quantitate([model_eval_load(str(model_dir), 'best')], ['model'], str(data_dir / 'test_images'),
                            str(data_dir / 'test_masks'), str(output), num_classes=classes)
-    table = pd.read_csv(output / 'metrics' / 'Band Dice Score.csv', index_col='Image')
-    assert table.loc['mean', 'model'] >= request.config.getoption('--min-dice')
+    summary = pd.read_csv(output / 'metrics' / 'band' / 'summary.csv').set_index(['method', 'metric'])
+    assert summary.loc[('model', 'dice'), 'mean'] >= request.config.getoption('--min-dice')
