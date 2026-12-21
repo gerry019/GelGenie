@@ -20,11 +20,10 @@ two independent components:
 
 ### Current development context
 
-This checkout is a **fork** (`origin = gerry019/GelGenie`, Gertrude's fork). Since the last upstream
-commit by Matthew (`23fae2f`, Jul 2025), Gertrude extended GelGenie to **3-class segmentation**
-(background / bands / **wells**) so that lanes can eventually be anchored to gel wells. That work is
-functional but partly incomplete on the Java side and carries some leftover debug code — see
-[Known issues](#known-issues) and `ROADMAP.md`.
+The repo is being developed towards **GelGenie 2.0.0**, which adds **3-class segmentation** (background / bands /
+**wells**) and lane organisation. This checkout is a fork (`origin = gerry019/GelGenie`) of `mattaq31/GelGenie`; its work
+will be merged back upstream. The Java side still has gaps: see [Known issues](#known-issues-confirmed-dont-rediscover)
+and `ROADMAP.md`. Write docs for 2.0.0 as it is now, without notes on how earlier versions differed.
 
 ## Repository layout
 
@@ -134,8 +133,8 @@ A standalone Gradle project (its own wrapper) implementing a QuPath extension. K
   a **DJL/TorchScript** path).
 - **`djl_processing/`** — Deep Java Library translators & transforms (`GelSegmentationTranslator`,
   `NnUNetSegmentationTranslator`, `ChannelSquisher`, `ImageInvert`, `DivisibleSizePad`, `MpsSupport`).
-- **`tools/`** — `SegmentationMap` (export label images), `BandSorter` (group bands into lanes via
-  X-overlap sweep, assign `LaneID`/`BandID`), comparators `CentroidCompareX` / `LaneBandCompare`,
+- **`tools/`** — `SegmentationMap` (export label images), `BandSorter` (group bands into lanes from
+  wells or by DBSCAN, assign `LaneID`/`BandID`/`WellID`, repair split bands), comparators `CentroidCompareX` / `LaneBandCompare`,
   `ImageTools` (pixel extraction).
 - **`graphics/EmbeddedBarChart.java`** — band-volume bar charts & intensity histograms.
 
@@ -144,7 +143,7 @@ A standalone Gradle project (its own wrapper) implementing a QuPath extension. K
 ```bash
 cd qupath-gelgenie
 ./gradlew build        # produces build/libs/qupath-gelgenie-<version>.jar (shadow/fat jar)
-./gradlew test         # runs the JUnit 5 suite (currently just GelGenieClassesTest)
+./gradlew test         # runs the JUnit 5 suite (`GelGenieClassesTest`, `GelMeasurementsTest`)
 ```
 
 - Targets **QuPath 0.7.0** (`settings.gradle.kts`), via plugin
@@ -186,8 +185,8 @@ root **`catalog.json`**, which QuPath's Extension Manager reads to install/updat
 
 ## 3-class model status (bands / wells / background)
 
-Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Gertrude threaded a `num_classes`
-parameter through both components (models default to 2 for backward compatibility).
+Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Both components take a
+`num_classes` / `classes` parameter (default 2).
 
 - **Python — `segments`:** a model's `[model]` config may say what its output channels after the background are:
   `segments = ["band"]`, `["well"]` or `["band", "well"]` (`helper_functions/segments.py`). Old configs only give
@@ -198,16 +197,16 @@ parameter through both components (models default to 2 for backward compatibilit
 - **Python — evaluation metrics:** a model is scored only on the classes it segments, in separate groups: `band`,
   `well`, and for band + well models `mean_band_well` (the mean of the two class values) and `merged_foreground`
   (bands and wells as one class). Dice, recall and Hausdorff distances are NaN when the ground truth lacks the class,
-  and precision is NaN without predictions. Means skip NaN and report n. Thesis "Foreground" Dice = Mean Band-Well
-  Dice; thesis Foreground precision/recall = Merged Foreground. Training validation keeps its own eps convention
+  and precision is NaN without predictions. Means skip NaN and report n. Training validation keeps its own eps convention
   (an empty class scores 1), so old logs stay comparable.
 - **Python:** dataloaders, augmentations, training metrics (per-class Dice), visualisation, and the
   lane pipelines (`quantitative_analysis_well_*.py`) support 3 classes.
 - **Java — works:** the **DJL/TorchScript** inference path splits the output into separate
   **"Gel Band"** and **"Well"** annotation classes (distinct colours; `BandID` vs `WellID`).
-- **Java — does NOT yet work:** the **OpenCV/ONNX** path is still hardcoded to 2 classes; and wells
-  never reach the **data table, charts, or export** (all band-only). Treat wells as "created but
-  downstream-dead" until the roadmap work lands.
+- **Java — lanes:** `BandSorter.LabelBands` runs after every detection. It anchors lanes to wells when there are any and
+  otherwise clusters bands with DBSCAN. The exported segmentation map includes wells.
+- **Java — does NOT yet work:** the **OpenCV/ONNX** path is still hardcoded to 2 classes, and wells
+  never reach the **data table or charts** (band-only).
 
 ## Conventions
 
@@ -246,11 +245,8 @@ parameter through both components (models default to 2 for backward compatibilit
   (`metrics/<metric>.csv`) still work on the old run folders, but not on new ones.
 
 **Java**
-- `GelGenie.java:53`: leftover `System.err.println("GelGenie.installExtension HIT")` debug print.
 - `models/ModelRunner.java` OpenCV path (~194-262): hardcoded 2-class; 3-class models only work via
   DJL.
-- `ui/TableController.java:470`: band-only filter — wells excluded from quantitation/table.
+- `ui/TableController.java:462`: band-only filter — wells excluded from quantitation/table.
 - `tools/LaneBandCompare.java`: sorts on `BandID` only; doesn't understand `WellID`.
 - `num_classes` relies on the registry JSON field with no validation/UI surface (silently 2).
-- `settings.gradle.kts` 0.6.0→0.7.0 bump is currently **uncommitted**; `catalog.json` still declares
-  `version_range.min: v0.6.0`.

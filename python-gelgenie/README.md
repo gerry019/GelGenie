@@ -5,8 +5,6 @@ This is the CLI and Python version of GelGenie, which allows for model training,
 
 ## Installation
 
-**Thesis development version:** clone the [project fork](https://github.com/gerry019/GelGenie) instead of the original repository (`git clone https://github.com/gerry019/GelGenie.git`). This version was tested with Python 3.12.
-
 To install the GelGenie python package and its dependencies in development mode:
 
 - Create a new python environment (Conda or otherwise, python 3.12+),
@@ -26,21 +24,20 @@ The root directory for all python code is `python-gelgenie`.  Within this direct
 - `figures_and_plots` contains analysis code that is not part of the package:
     - `nat_comms_2025_figures` contains the entire analysis code (a mixture of Python scripts and Jupyter notebooks) used to generate the results and plots in the main GelGenie paper. This code is not intended for general use, but is provided for transparency and reproducibility.  The code here makes use of the functions within the `gelgenie` package.
     - `other_visualizations` contains scripts for additional figures and animations.
-- The original Electron prototype GUI has been removed; it is archived with the paper's code on Zenodo and remains in this repository's git history.
 
 The `gelgenie` package is organized as follows:
 
 - `classical_tools` contains watershed and multiotsu thresholding segmentation (`watershed_segmentation.py`), used as a classical baseline when evaluating models.
 - `segmentation` contains the main deep learning architectures and training systems.   Functionality is split up into folders as follows:
     - `data_handling`: Contains functions for preparing and augmenting datasets, as well as the dataset classes themselves.
-    - `networks`:  Contains the main U-Net architectures.  Most networks are imported from dependencies with minor tweaks, but the setup allows for the easy addition of new custom architectures. **Thesis development version:** adds the DAUNet architecture (`networks/DAUNet`).
-    - `training`: Contains functions for training models, including the main training loop, the losses (`losses.py`) and the training configuration class.  Also contains several example configuration files.**Thesis development version:** adds three-class training support and TPU training via PyTorch/XLA (in `core_training.py`).
+    - `networks`:  Contains the main U-Net architectures.  Most networks are imported from dependencies with minor tweaks, but the setup allows for the easy addition of new custom architectures. Also includes the DAUNet architecture (`networks/DAUNet`).
+    - `training`: Contains functions for training models, including the main training loop, the losses (`losses.py`) and the training configuration class.  Runs on CPU, CUDA GPUs, Apple Silicon and TPUs (`devices.py`).  Also contains several example configuration files.
     - `evaluation`: Contains functions for model inference and evaluation, along with comparisons with classical methods.
     - `metrics`: Segmentation metrics for evaluation (Dice, precision, recall, Hausdorff distances) and the Dice scores logged during training.
     - `plotting`: Figures saved during evaluation (overlays, error maps, confidence maps) and training (metric curves, example segmentations).
-    - `lane_analysis` *(thesis development version)*: The well-guided and well-independent post-segmentation lane analysis pipelines (`quantitative_analysis_well_guided.py` and `quantitative_analysis_well_independent.py`).
+    - `lane_analysis`: The well-guided and well-independent post-segmentation lane analysis pipelines (`quantitative_analysis_well_guided.py` and `quantitative_analysis_well_independent.py`).
     - `helper_functions`: Shared helpers: what a model segments (`segments.py`), training logs and epoch selection (`training_logs.py`) and general file utilities.
-    - `checkpoint_handling` *(thesis development version)*: Contains scripts for inspecting a two-class checkpoint and converting it into a three-class model for transfer learning.
+    - `checkpoint_handling`: Contains scripts for inspecting a two-class checkpoint and converting it into a three-class model for transfer learning.
 - `model_packaging` contains model exporters: TorchScript and ONNX conversion for the GelGenie QuPath extension (the `export_model` command) and BioImage.IO packaging for ImageJ/DeepImageJ (`bioimage_io`).
 - `legacy` contains older code kept for reference only and not installed with the package: dataset preparation scripts, EDDIE cluster tools, nnU-Net scripts and early scratch notebooks.  Several of these scripts move or overwrite files as soon as they are run, so read them before using them (see `legacy/README.md`).
 
@@ -52,43 +49,51 @@ Training a model involves several steps, including preparing the dataset, settin
 
 Preparing data for training is simple - you simply need to create two folders, one with the original gel images and another with the corresponding ground-truth segmentation masks.  Each image and mask should have the same name, but the mask should always be a .tif file (the image can have any extension).  Segmentation masks can be generated using QuPath or using the GelGenie extension (see [here](../qupath-gelgenie/README.md)) or any other method you prefer.  For segmentation mask formatting details, check out our dataset on Zenodo: [10.5281/zenodo.13218469](https://doi.org/10.5281/zenodo.13218469).  Further settings are available for more complex dataset setups (see below).
 
-**Thesis development version:** for three-class segmentation, mask pixel values should represent background (0), bands (1) and wells (2).
+Mask pixel values should be 0 for background, 1 for bands and 2 for wells (if labelled).  Our three-class dataset, which includes wells, is also on Zenodo: [10.5281/zenodo.23695284](https://doi.org/10.5281/zenodo.23695284).
 
 Once the dataset is prepared, you will need to split it into a training, validation and test set partition.  You can do this manually, adapt our `legacy/data_scripts/data_split.py` script (read it first: it moves files) or generate the split on the fly using the `split_training_dataset` flag (only available for a single input folder currently).  If you use our Zenodo datasets, the data has already been split for training.
 
 ### Setting up Training Config
 
-There are a large number of different configuration options available for training.  The easiest way to supply these options and keep track of your selections is to use .toml configuration files.  An example config file used for the GelGenie paper is available at `training/config_files/specific_models/nat_comms_2025_configs/base_unet_training_only.toml`.
+There are a large number of different configuration options available for training.  The easiest way to supply these options and keep track of your selections is to use .toml configuration files.  An example config file used for the GelGenie paper is available at `gelgenie/segmentation/training/config_files/specific_models/nat_comms_2025_configs/base_unet_training_only.toml`.
 
-**Thesis development version:** for three-class masks, set `classes` to 3 in the model settings; the number of classes used for data loading is then set automatically. Where class-specific loss weighting is used, a weight should be defined for each of the three classes. To train on TPU hardware, set `device` to `"tpu"` in the processing settings (requires PyTorch/XLA); if a TPU is not available, training falls back to GPU or CPU.
+Some settings to be aware of:
 
-For a full explanation of all the config options, see the docstrings in `routine_training.py` or refer to the example above.  
+- **What the model segments:** set `segments` in the `[model]` section to `["band"]`, `["well"]` or `["band", "well"]`.  Alternatively, set only `classes`: 2 means bands only and 3 means bands and wells.  The masks are converted to match automatically.
+- **Class weighting:** `class_loss_weighting = true` weights the loss by how rare each class is in the training masks.  The weights are computed automatically, and `class_loss_weight_damper` can scale them (one multiplier per class, background included).
+- **Hardware:** set `device` in the `[processing]` section to `"cpu"`, `"gpu"` (CUDA, or Apple Silicon if there is no CUDA) or `"tpu"` (requires PyTorch/XLA).  If the requested device is not available, training falls back to another one.
+
+For a full explanation of all the config options, run `gelseg_train --help`, or see the comments in `gelgenie/segmentation/training/config_files/defaults/global_defaults.toml`, which also lists the default values.  
 
 ### Running the Training Loop
 
-The main class (`TrainingHandler`) that takes care of training is located at `training/core_training.py`.  The training loop is effectively organised by instantiating the handler and then running the `full_training()` method.  The code itself contains a full description of how supplied options are used and the training system is setup.  In brief:
+The main class (`TrainingHandler`) that takes care of training is located at `gelgenie/segmentation/training/core_training.py`.  The training loop is effectively organised by instantiating the handler and then running the `full_training()` method.  The code itself contains a full description of how supplied options are used and the training system is setup.  In brief:
 - The dataset is loaded in and tested for compatibility with the system.
-- The model in instantiated and the optimizer and scheduler are setup.  If training is being resumed, the specified model checkpoint is loaded.
-- The `wandb` tracking/visualization system is setup to allow for real-time tracking (if enabled).  You will need to create your own account and setup the API key to use this system.  TODO: currently the settings are hard-coded for the Dunn group account.  Will need to make this user-adjustable.
+- The model is instantiated and the optimizer and scheduler are setup.  If training is being resumed, the specified model checkpoint is loaded.
+- The `wandb` tracking/visualization system is setup to allow for real-time tracking (if enabled).  You will need to install the `wandb` extra, create your own account and setup the API key to use this system.  Set `wandb_project` and `wandb_entity` in the `[training]` section to choose where runs are logged, or set `wandb_track = false` to turn tracking off.
 - Once everything is ready, the training loop is started, which consists of iterating over the training and validation sets, calculating the loss and backpropagating the gradients.  Model checkpoints are saved throughout training, according to the settings supplied.  Automatic cleaning of old checkpoints is also possible (see the `model_cleanup_frequency` parameter for details).
-- **Thesis development version:** the `wandb` project and entity are set to the account used for this work. Either set `wandb_track` to `false`, or update the project and entity names in `core_training.py`. Training was tested with `wandb` v0.26.1; if compatibility issues occur with a newer version, install the tested version using `pip install wandb==0.26.1`.
   
-Full usage of the training system can be evaluated from the `routine_training.py` script.  The training loop can also be run from the CLI using the `gelseg_train` command (see below).
+Full usage of the training system can be seen in the `gelgenie/segmentation/routine_training.py` script.  The training loop can also be run from the CLI using the `gelseg_train` command (see below).
 
-### Resuming Training and Transfer Learning (Thesis Development Version)
+### Resuming Training, Fine-Tuning and Transfer Learning
 
-**Resuming a run:** use the same config file with `load_checkpoint` in the `[training]` section set to the epoch number of a checkpoint in the run's `checkpoints` folder. The experiment name and output directory must match the original run, and `epochs` should be the final epoch at which training stops. The model, optimizer and scheduler states are restored. Set `reset_optimizer = true` to skip loading the optimizer state (required when changing optimizer type). If `lr` or the scheduler `restart_period` in the config differ from the checkpoint, the new values are applied; this was used for the hyperparameter sweep.
+**Resuming a run:** use the same config file with `load_checkpoint` in the `[training]` section set to the epoch number of a checkpoint in the run's `checkpoints` folder.  The experiment name and output directory must match the original run, and `epochs` should be the final epoch at which training stops.  The model, optimizer and scheduler states are restored.  Set `reset_optimizer = true` to skip loading the optimizer state (required when changing optimizer type).  If `lr` or the scheduler `restart_period` in the config differ from the checkpoint, the new values are applied.
 
-**Transfer learning from a two-class GelGenie checkpoint:** the original checkpoints have two output classes, so they must first be converted using the scripts in `gelgenie/segmentation/checkpoint_handling` (SMP U-Net only):
+**Fine-tuning:** also set `fine_tune = true` to start a new training stage from the checkpoint.  The training logs record the stage of each epoch, so fine-tuning epochs can be told apart from those of the starting model.
 
-1. Download a two-class checkpoint (`.pth`) from Hugging Face: [GelGenie-Universal-Dec-2023](https://huggingface.co/mattaq/GelGenie-Universal-Dec-2023) (epoch 579) or [GelGenie-Universal-FineTune-May-2024](https://huggingface.co/mattaq/GelGenie-Universal-FineTune-May-2024) (epoch 600).
-2. Optionally, set `checkpoint_path` in `checkpoint_inspection.py` and run it to list which layers will be transferred and which will be randomly initialised. Nothing is saved.
-3. In `checkpoint_conversion.py`, set `checkpoint_path`, `save_path` and `epoch`. Name the output `checkpoint_epoch_<epoch>.pth`, e.g. `checkpoint_epoch_579.pth`.
-4. Run `python checkpoint_conversion.py`. All layers with matching names and shapes are transferred; the final segmentation layer is randomly initialised, and new optimizer and scheduler states are created.
-5. Place the converted file in `<base_dir>/<experiment_name>/checkpoints`.
-6. In the config, set `classes = 3`, `load_checkpoint` to the epoch number, `restart_wandb = true`, and `epochs` to the final epoch. Then run `gelseg_train --parameter_config path/to/config.toml`.
+**Transfer learning from a two-class checkpoint:** a two-class model has two output channels, so its checkpoint must first be converted using the scripts in `gelgenie/segmentation/checkpoint_handling`:
 
-Training then proceeds as when resuming a run (see above), so a different `lr` or `restart_period` can be set in the config, as was done for the hyperparameter sweep.
+1. Download a two-class checkpoint (`.pth`) from Hugging Face: [GelGenie-Universal-Dec-2023](https://huggingface.co/mattaq/GelGenie-Universal-Dec-2023) (epoch 579) or [GelGenie-Universal-FineTune-May-2024](https://huggingface.co/mattaq/GelGenie-Universal-FineTune-May-2024) (epoch 590).
+2. Optionally, run `python checkpoint_inspection.py --checkpoint path/to/checkpoint.pth` to list which layers will be transferred and which will be randomly initialised.  Nothing is saved.
+3. Run the conversion, naming the output `checkpoint_epoch_<epoch>.pth`:
+
+    ```bash
+    python checkpoint_conversion.py --checkpoint path/to/checkpoint.pth --output path/to/checkpoint_epoch_579.pth
+    ```
+
+    All layers with matching names and shapes are transferred; the final segmentation layer is randomly initialised, and new optimizer and scheduler states are created.  The defaults match the GelGenie U-Nets (`smp_unet` with a `resnet18` encoder) and three output classes; run with `--help` for the other options.
+4. Place the converted file in `<base_dir>/<experiment_name>/checkpoints`.
+5. In the config, set `classes = 3`, `load_checkpoint` to the epoch number, `fine_tune = true` and `epochs` to the final epoch.  Then run `gelseg_train --parameter_config path/to/config.toml`.
 
 ## Evaluating a Model
 
@@ -175,7 +180,7 @@ else: # just runs model inference
 
 The outputs are as described above (`model_outputs=True` is the `--model_outputs` flag).  Both functions support band-only, well-only and band + well models.  Additional preprocessing options are available through the `minmax_norm`, `percentile_norm` and `invert_images` arguments.  For new comparison scripts, the building blocks in `gelgenie/segmentation/evaluation/` (`models.py`, `test_sets.py`, `core_functions.evaluate`) are simpler to combine; `gelgenie/scripts/gertrude_thesis_regen_results.py` is an example.
 
-## Post-Segmentation Analysis (Thesis Development Version)
+## Post-Segmentation Analysis
 
 Two post-segmentation analysis pipelines are provided in `gelgenie/segmentation/lane_analysis`:
 
@@ -196,16 +201,15 @@ Confidence maps are used automatically when available, provided their filenames 
 By default, the lane with the most bands is proposed as the ladder and the user is prompted to confirm it and enter the ladder sizes. Prompts can be disabled with `--non_interactive`, in which case the ladder sizes must be supplied with `--ladder_sizes` (e.g. `--ladder_sizes "1000,750,500,250"`).
 
 Each successfully analysed gel produces a visualisation, a text report and a migration-measurement CSV, together with run logs and a summary log.
+
 ## CLI Commands
 
 These commands can be run from anywhere using a command line terminal.  They directly call the python functions in the `gelgenie` package and are automatically updated with the latest version of the code if installed using the instructions above.
 
 - `gelseg_train`: Main function for training a segmentation model.  Full options and parameters available by running `gelseg_train --help`.
 - `quick_seg`: Quick segmentation of a single image or a folder of images using pre-trained model(s), with optional scoring against ground-truth masks.  See [Quick start](#quick-start-one-model-one-gel) for the simplest use; full options are listed by `quick_seg --help`.
-    - **Thesis development version:** the `--map_colour` option has been replaced by `--band_colour` and `--well_colour`, so bands and wells can be coloured separately.
 - `export_model`: Main function for converting a PyTorch model checkpoint into either an onnx or torchscript format model for use by the GelGenie QuPath extension.  Full options and parameters available by running `export_model --help`.
-    - **Thesis development version:** ONNX export requires additional packages, which can be installed using `pip install -e ".[onnx]"`.
-- The former EDDIE cluster commands `pull_model` and `gen_eddie_qsub` are no longer installed.  They are kept in `gelgenie/legacy/eddie/eddie_tools.py`.
+    - ONNX export requires additional packages, which can be installed using `pip install -e ".[onnx]"`.
 
 ## Running the Tests
 

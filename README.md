@@ -15,21 +15,16 @@
 </div>
 
 ---
-### Thesis Development Version
-
-This repository is a temporary development fork of GelGenie created to accompany my MSc Bioinformatics dissertation (University of Malta). It extends the functionality of the original GelGenie, and these extensions are described in the relevant sections below. The three-class dataset used in this work is available on Zenodo: https://doi.org/10.5281/zenodo.23695284
-
----
 Main code repository for GelGenie, an app that uses deep learning models to segment gel electrophoresis images and completely automate the gel analysis process.  The repo is split into two:
-- `python-gelgenie` contains a python package for preparing gel image datasets, creating segmentation architectures and training/evaluating deep learning models with PyTorch.  It also contains the post-segmentation analysis pipelines developed as part of this thesis. More details on usage and installation in the python package [README](./python-gelgenie/README.md).
-- `qupath-gelgenie` contains a QuPath extension that provides an easy-to-access interface for GelGenie models as well as a rich set of tools for analysing and exporting segmentation results. The thesis development version additionally supports well segmentation and automated lane organisation.
+- `python-gelgenie` contains a python package for preparing gel image datasets, creating segmentation architectures and training/evaluating deep learning models with PyTorch.  It also contains post-segmentation pipelines that organise bands into lanes and estimate molecular sizes.  More details on usage and installation in the python package [README](./python-gelgenie/README.md).
+- `qupath-gelgenie` contains a QuPath extension that provides an easy-to-access interface for GelGenie models as well as a rich set of tools for analysing and exporting segmentation results, including well segmentation and automated lane organisation.
 
 GelGenie Feature Highlights:
 - One-click segmentation of gel electrophoresis images
 - General-purpose models that work with a wide range of gel conditions, imagers and stains
-- - Three-class (background, bands and wells) annotated dataset, available on [Zenodo](https://doi.org/10.5281/zenodo.23695284) *(thesis version)*
-- Automated lane organisation for gels with and without visible wells *(thesis version)*
-- Command-line post-segmentation analysis for migration-distance measurement and molecular size or mass estimation *(thesis version)*
+- Segmentation of both bands and wells with our three-class models
+- Automated lane organisation for gels with and without visible wells
+- Command-line post-segmentation analysis for migration-distance measurement and molecular size or mass estimation
 - Customisable band measurement, bar chart generation and normalisation
 - Easy export to csv for further processing
 - Scriptable interface for model inference and labelling
@@ -42,26 +37,12 @@ GelGenie Feature Highlights:
   <img src="./qupath-gelgenie/screenshots/s2.png" alt="GelGenie Screenshot 2" style="width: 47%; margin: 0.5%;">
   <img src="./qupath-gelgenie/screenshots/s3.png" alt="GelGenie Screenshot 3" style="width: 47%; margin: 0.5%;">
   <img src="./qupath-gelgenie/screenshots/s4.png" alt="GelGenie Screenshot 4" style="width: 47%; margin: 0.5%;">
-  <img src="./qupath-gelgenie/screenshots/thesis_version.png" alt="GelGenie thesis version showing well segmentation and automated lane organisation" style="width: 60%; margin: 0.5%;">	
+  <img src="./qupath-gelgenie/screenshots/lane_organisation.png" alt="Well segmentation and automated lane organisation in GelGenie" style="width: 60%; margin: 0.5%;">	
 </div>
 
 ## Installing the QuPath GelGenie Extension
 
-### Thesis version
-
-### Thesis version
-
-- First, install QuPath 0.7.0, following the instructions for your operating system [here](https://qupath.github.io/).
-- Next, download `qupath-extension-gelgenie-thesis-v1.0.jar` from the [thesis-v1.0 pre-release](https://github.com/gerry019/GelGenie/releases/tag/thesis-v1.0) (make sure to only download the .jar file):
-
-<p align="center">
-<img src="./qupath-gelgenie/screenshots/thesis_release_download.png" alt="GelGenie thesis pre-release download" width="500">
-</p>
-
-- Then install and run it using the same drag & drop and extensions menu steps shown below.
-  
-### Original GelGenie release
-- First, install the latest version of QuPath (current v0.6.x), following the instructions for your operating system [here](https://qupath.readthedocs.io/en/0.6/).  
+- First, install QuPath v0.7.0, following the instructions for your operating system [here](https://qupath.github.io/).
 - Next, download the latest version of the GelGenie extension from the [releases](https://github.com/mattaq31/GelGenie/releases) page (make sure to only download the .jar file):
 
 <p align="center">
@@ -79,8 +60,9 @@ GelGenie Feature Highlights:
 <img src="./qupath-gelgenie/screenshots/open_extension.png" alt="How to activate GelGenie" width="500">
 </p>
 
-## Backwards Compatibility with QuPath v0.5.0-1
-- If you are using QuPath v0.5.1 or v0.5.0, make sure to download GelGenie version v1.0.5.1 instead ([here](https://github.com/mattaq31/GelGenie/releases/tag/v1.0.5.1)).
+## Backwards Compatibility with Older QuPath Versions
+- If you are using QuPath v0.6.x, download GelGenie version v1.1.0 instead ([here](https://github.com/mattaq31/GelGenie/releases/tag/v1.1.0)).
+- If you are using QuPath v0.5.1 or v0.5.0, download GelGenie version v1.0.5.1 instead ([here](https://github.com/mattaq31/GelGenie/releases/tag/v1.0.5.1)).
 
 ## QuPath GelGenie Extension Tutorial/Manual
 
@@ -94,21 +76,21 @@ GelGenie Feature Highlights:
 
 Full documentation, Python installation instructions and more details are provided here [Python Quick Start](./python-gelgenie/README.md).
 
-##  Acessing Pre-Trained Models (for developers)
+##  Accessing Pre-Trained Models (for developers)
 
 All pre-trained models are available on HuggingFace.  The main registry can be found at the link [here](https://huggingface.co/datasets/mattaq/GelGenie-Model-Zoo/blob/main/registry.json).  The QuPath GelGenie extension directly downloads the models from HuggingFace, with no user tweaking required.
 
-The three-class models developed as part of the thesis version are also available through the model registry and support segmentation of background, bands and wells. The models can also be accessed directly on [Hugging Face](https://huggingface.co/Gertrude01/3Class-Gel-Segmentation-Expanded-Aug-2026).
+The registry includes both two-class models (background and bands) and three-class models (background, bands and wells).  The latest three-class model can also be accessed directly on [HuggingFace](https://huggingface.co/Gertrude01/3Class-Gel-Segmentation-Expanded-Aug-2026).
 
 ## Accessing Labelled Gel Datasets 
 
-All data can be downloaded in the original format used for training, validation and testing from our Zenodo upload with DOI [10.5281/zenodo.14641949](https://doi.org/10.5281/zenodo.14641949).
+All data can be downloaded in the original format used for training, validation and testing from our Zenodo upload with DOI [10.5281/zenodo.14641949](https://doi.org/10.5281/zenodo.14641949).  The three-class dataset (background, bands and wells) is available separately, with DOI [10.5281/zenodo.23695284](https://doi.org/10.5281/zenodo.23695284).
 
 ## Development & Support
 <!-- TODO: update this section to reflect changes since 2024 (contributors, roles, affiliations, funding and support). Keep it in step with AUTHORS. -->
 The original GelGenie researcher and developer is [Matthew Aquilina](https://www.linkedin.com/in/matthewaq/), who built up the concept of gel electrophoresis segmentation and oversaw the project together with [Katherine Dunn](https://www.katherinedunnresearch.eng.ed.ac.uk) at the University of Edinburgh.  
 
-Gertrude Zahra Bianco (University of Malta, co-supervised by JP Ebejer) developed the new three-class models and prepared the new well-label datasets, as well as implemented new post-segmentation analysis pipelines.
+Gertrude Zahra Bianco (University of Malta, co-supervised by JP Ebejer) developed the three-class models, prepared the well-label datasets and implemented the post-segmentation analysis pipelines.
 
 The other developers/scientists who contributed to the project are:
 
@@ -117,7 +99,7 @@ The other developers/scientists who contributed to the project are:
 - [Filip Buŝić](https://www.linkedin.com/in/filipbusic/) - Image analysis, classical segmentation algorithms and prototype GUI development
 - [James Dodd](https://www.linkedin.com/in/james-dodd-b636041ab/) - Gel labelling, lab data generation, prototype testing and feedback
 - [Peter Bankhead](https://github.com/petebankhead) - QuPath extension development, deep learning algorithms and java development guidance
-- [Alan O'Callaghan](https://github.com/alanocallaghan) - QuPath extension development and java development guiidance
+- [Alan O'Callaghan](https://github.com/alanocallaghan) - QuPath extension development and java development guidance
 - [Laura Nicolás-Sáenz](https://github.com/lauranicolass) - Clustering algorithm development
 - We also received advice, gel data (thanks Arun, Stella, Yichen, Huangchen, Thomas, Joana and Ricarda!) and alpha testing feedback from other colleagues in both the University of Edinburgh and the Dana-Farber/Wyss Institute for which we are incredibly grateful! 
 
