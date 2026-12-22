@@ -245,6 +245,9 @@ Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Both components take 
   output layout (`metrics/<group>/...`). The plotting scripts that read the old per-metric CSVs
   (`metrics/<metric>.csv`) still work on the old run folders, but not on new ones.
 
+- `torch` is capped at `<2.16`, which removed the TorchScript functions that `export_model` and MONAI use. Read "moving off
+  TorchScript" in `ROADMAP.md` before changing the export or the QuPath inference code.
+
 **Java**
 - `models/ModelRunner.java` OpenCV path (~194-262): hardcoded 2-class; 3-class models only work via
   DJL.

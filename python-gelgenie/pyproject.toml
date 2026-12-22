@@ -18,7 +18,9 @@ authors = [
 ]
 # Minimums follow the versions the package is tested with.
 dependencies = [
-    "torch>=2.15",
+    # PyTorch 2.16 removed torch.jit.trace/load, which the TorchScript export for QuPath and MONAI's networks need.
+    # Keep the same limit in .github/workflows/python-tests.yml.
+    "torch>=2.15,<2.16",
     "torchvision>=0.29",
     "segmentation-models-pytorch>=0.6",
     "monai>=1.6",

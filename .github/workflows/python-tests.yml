@@ -30,8 +30,9 @@ jobs:
           cache: pip
           cache-dependency-path: python-gelgenie/pyproject.toml
 
+      # Same torch limit as pyproject.toml, otherwise the next step replaces this build with the CUDA one from PyPI
       - name: Install CPU-only PyTorch
-        run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+        run: pip install "torch>=2.15,<2.16" torchvision --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install gelgenie with test and ONNX extras
         run: pip install -e ".[dev,onnx]"

@@ -8,7 +8,7 @@ This is the CLI and Python version of GelGenie, which allows for model training,
 To install the GelGenie python package and its dependencies in development mode:
 
 - Create a new python environment (Conda or otherwise, python 3.12+),
-- Install PyTorch using the correct command for your OS and hardware (GPU or otherwise) from here: https://pytorch.org/get-started/locally/
+- Install PyTorch using the correct command for your OS and hardware (GPU or otherwise) from here: https://pytorch.org/get-started/locally/.  Use version 2.15 (`"torch>=2.15,<2.16"` in the pip command): PyTorch 2.16 removed the TorchScript functions that GelGenie and MONAI need.
 - Clone this repository to your local machine (`git clone https://github.com/mattaq31/GelGenie.git`)
 - Finally, run the following command from the `./python-gelgenie` directory:
 
