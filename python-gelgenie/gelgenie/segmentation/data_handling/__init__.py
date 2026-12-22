@@ -54,7 +54,8 @@ def split_images(images_dir, val_percent, seed=0):
 def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dataset, dir_val_img, dir_val_mask,
                                n_channels, val_percent, batch_size, num_workers, apply_augmentations,
                                weak_augmentations, padding, individual_padding, minmax_norm, num_classes: int = None,
-                               invert_images: bool = False, segments=None, smart_batching: bool = False):
+                               invert_images: bool = False, segments=None, smart_batching: bool = False,
+                               percentile_norm: bool = False):
     """
     Prepares a matched training and validation dataloader for training a segmentation model.
     :param dir_train_img: Path of directory of training set images, or a list of directories
@@ -78,6 +79,8 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
                      the model's labels.  Defaults from num_classes (3 if neither is given).
     :param smart_batching: (Bool) Batch training images of similar size, and pad them to the largest image of their
                            batch instead of the largest image of the dataset (needs padding)
+    :param percentile_norm: (Bool) Whether to stretch the 0.1-99.9% percentile range of each image to 0-1 (not together
+                            with minmax_norm)
     :return: Training dataloader, Validation dataloader, number of training images, number of validation images
     """
     if smart_batching and not padding:
@@ -94,7 +97,7 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
     if apply_augmentations:
         augmentations = get_nondestructive_training_augmentation() if weak_augmentations else get_training_augmentation()
 
-    shared = dict(n_channels=n_channels, minmax_norm=minmax_norm, num_classes=num_classes,
+    shared = dict(n_channels=n_channels, minmax_norm=minmax_norm, percentile_norm=percentile_norm, num_classes=num_classes,
                   invert_images=invert_images, segments=segments)
     train_set = ImageMaskDataset(dir_train_img, dir_train_mask, augmentations=augmentations,
                                  padding=padding and not smart_batching,

@@ -20,6 +20,7 @@ individual_padding = false
 smart_batching = false  # Batch images of similar size and only pad to the largest of each batch: faster if sizes vary (not on TPUs)
 weak_augmentations = false
 minmax_norm = false      # Stretch the full range of grey levels of each image to 0-1
+percentile_norm = false  # Stretch the 0.1-99.9% percentile range of each image to 0-1 (not together with minmax_norm)
 
 [model]
 model_name = 'UNDEFINED'   # model architecture name

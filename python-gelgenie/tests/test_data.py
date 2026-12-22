@@ -254,6 +254,14 @@ def test_padded_batches_fit_augmented_images_of_different_sizes(make_gel_set):
             assert batch['mask'].shape == (2, 224, 224)
 
 
+def test_training_and_validation_images_are_percentile_normalised(make_gel_set):
+    image_dir, mask_dir, _ = make_gel_set(n=2, dtype=np.uint16)
+    train_loader, val_loader, _, _ = loaders(str(image_dir), str(mask_dir), split_training_dataset=True,
+                                             batch_size=1, percentile_norm=True)
+    for loader in (train_loader, val_loader):
+        assert loader.dataset[0]['image'].max() == pytest.approx(1)  # 0.9 without normalisation
+
+
 @pytest.mark.slow
 def test_workers_and_epochs_draw_different_augmentations(make_gel_set):
     """Each worker gets a copy of the dataset: without reseeding, all of them repeat the same augmentations."""

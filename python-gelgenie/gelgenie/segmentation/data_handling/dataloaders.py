@@ -90,12 +90,7 @@ class ImageDataset(Dataset):
         :param percentile_norm: (Bool) Whether to apply percentile normalization to images (unique normalisation for each image)
         :param invert_images: (Bool) Whether to invert pixel values
         """
-        if percentile_norm and minmax_norm:
-            raise RuntimeError('Cannot have both percentile and minmax normalization.')
-
-        self.n_channels = n_channels
-        self.minmax_norm = minmax_norm
-        self.percentile_norm = percentile_norm
+        self._set_preprocessing(n_channels, minmax_norm, percentile_norm)
         self.invert_images = invert_images
         self.augmentations = augmentations
         self.padding = padding
@@ -113,6 +108,19 @@ class ImageDataset(Dataset):
 
         rprint(f'[bold blue]Created dataset with {len(self.image_names)} '
                f'image{"" if len(self.image_names) == 1 else "s"}.[/bold blue]')
+
+    def _set_preprocessing(self, n_channels, minmax_norm, percentile_norm):
+        if percentile_norm and minmax_norm:
+            raise RuntimeError('Cannot have both percentile and minmax normalization.')
+        self.n_channels = n_channels
+        self.minmax_norm = minmax_norm
+        self.percentile_norm = percentile_norm
+
+    def with_preprocessing(self, n_channels, minmax_norm=False, percentile_norm=False):
+        """A copy of this dataset that prepares the same images for another model (parameters as for the class)."""
+        dataset = copy.copy(self)
+        dataset._set_preprocessing(n_channels, minmax_norm, percentile_norm)
+        return dataset
 
     def largest_side(self):
         """Longest image side in the dataset, in pixels."""
