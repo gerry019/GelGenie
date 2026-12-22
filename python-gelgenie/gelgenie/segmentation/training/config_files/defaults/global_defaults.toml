@@ -19,7 +19,7 @@ padding = true
 individual_padding = false
 smart_batching = false  # Batch images of similar size and only pad to the largest of each batch: faster if sizes vary (not on TPUs)
 weak_augmentations = false
-minmax_norm = false
+minmax_norm = false      # Stretch the full range of grey levels of each image to 0-1
 
 [model]
 model_name = 'UNDEFINED'   # model architecture name
@@ -27,6 +27,8 @@ classes = 2     # Number of output channels (background + segmented classes)
 # segments = ["band"]   # What the output channels after the background are: ["band"], ["well"] or ["band", "well"].
                         # Defaults from classes (2: ["band"], 3: ["band", "well"]); set it for well-only models.
 in_channels = 1 # Number of input channels
+norm = 'batch'  # Normalisation layers: 'batch' (BatchNorm) or 'group' (GroupNorm instead of every BatchNorm layer)
+
 [training]
 loss = ['dice', 'crossentropy']
 loss_component_weighting = [1, 1]

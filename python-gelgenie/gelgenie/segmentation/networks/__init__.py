@@ -27,14 +27,16 @@ for category in model_categories:
         available_models[_class.lower()] = ('gelgenie.segmentation.networks.'+category+'.model_gateway.'+_class)
 
 
-def model_configure(model_name='dummy', device='cpu', pytorch_2_compile=False, segments=None, **kwargs):
+def model_configure(model_name='dummy', device='cpu', pytorch_2_compile=False, segments=None, norm='batch', **kwargs):
     """
     Builds a network from a [model] config section.
     :param segments: What the model segments, e.g. ['band', 'well'] (see helper_functions.segments).  Sets the
                      number of output channels ('classes') if that is not given; both are checked against each other.
+    :param norm: Normalisation layers: 'batch' or 'group' (see networks.normalisation)
     :return: network (with a .segments attribute), torchinfo summary, rich summary table
     """
     from gelgenie.segmentation.helper_functions.segments import resolve_segments
+    from gelgenie.segmentation.networks.normalisation import set_norm
     segments = resolve_segments(segments, kwargs.get('classes'))
     kwargs['classes'] = len(segments) + 1
 
@@ -45,6 +47,7 @@ def model_configure(model_name='dummy', device='cpu', pytorch_2_compile=False, s
             raise RuntimeError(f'Model {model_name} unidentified, available models include: {available_models}')
         else:
             net = locate(available_models[model_name])(**kwargs)
+    set_norm(net, norm)
 
     if int(torch.__version__[0]) > 1 and pytorch_2_compile:  # TODO: can this be tested at some point?
         print('Compiling model using PyTorch 2.0 compile')
@@ -59,6 +62,7 @@ def model_configure(model_name='dummy', device='cpu', pytorch_2_compile=False, s
                   ['Trainable Parameters', model_structure.trainable_params],
                   ['Output channels', kwargs['classes']],
                   ['Segments', ', '.join(['background'] + segments)],
+                  ['Normalisation layers', norm],
                   ]  # TODO: anything else to add here?
     model_docstring = create_summary_table("Model Summary", ['Parameter', 'Value'], ['cyan', 'green'], model_info)
 
