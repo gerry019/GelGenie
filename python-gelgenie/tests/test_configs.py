@@ -12,7 +12,7 @@ from gelgenie.segmentation.networks import available_models
 from gelgenie.segmentation.training import environment_setup as es
 
 CONFIG_DIR = Path(es.training_folder) / 'config_files'
-SHIPPED_CONFIGS = sorted((CONFIG_DIR / 'specific_models' / 'nat_comms_2025_configs').glob('*.toml'))
+SHIPPED_CONFIGS = sorted((CONFIG_DIR / 'specific_models').glob('*/*.toml'))
 
 
 def minimal_config(**training):
@@ -28,6 +28,9 @@ def test_shipped_config_is_complete_and_valid(path):
     params = es.apply_defaults(toml.load(path))
     es.environment_checks(params)
     assert params['model']['model_name'] in available_models
+    for section in ('data', 'model'):  # catches misspelt settings
+        known = {*es.global_default_config[section], 'dir_val_img', 'dir_val_mask', 'segments', 'encoder_name'}
+        assert set(params[section]) <= known
 
 
 @pytest.mark.parametrize('user', sorted(es.user_default_configs))

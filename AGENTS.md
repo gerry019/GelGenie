@@ -43,7 +43,8 @@ Package root is `python-gelgenie/gelgenie/`, split into:
 
 - **`classical_tools/`** — non-ML segmentation (watershed / multi-Otsu), the classical baseline in evaluation.
 - **`segmentation/`** — the deep-learning core:
-  - `networks/` — U-Net / MONAI model gateways (`model_configure`).
+  - `networks/` — U-Net / MONAI model gateways (`model_configure`). `[model] norm = "group"` swaps every BatchNorm layer for
+    GroupNorm (`normalisation.py`; default `"batch"`).
   - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep,
     `smart_batching.py` (`smart_batching = true`: batch similar sizes, pad per batch; off by default).
   - `training/` — `core_training.py` (`TrainingHandler`), `devices.py` (all CPU/CUDA/MPS/TPU differences), `losses.py`
@@ -197,6 +198,10 @@ Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Both components take 
   The dataset converts them to the model's labels (for a well-only model, wells become 1 and bands background), and
   evaluation converts predictions back. `segments` is saved in `config.toml`, in checkpoints and in
   `<export>_info.json` next to exported models (the QuPath side does not read it yet).
+- **Python — image normalisation:** `[data] minmax_norm` or `percentile_norm` (0.1-99.9%, per image; both off by default).
+  Evaluation reads them from each model's `config.toml` and prepares the images per model, so models trained differently can
+  be compared in one run. QuPath's "Normalise 16-bit+ images to 0-1 range" option is the same percentile normalisation, but
+  8-bit images are always divided by 255, and exported models do not say which normalisation they need.
 - **Python — evaluation metrics:** a model is scored only on the classes it segments, in separate groups: `band`,
   `well`, and for band + well models `mean_band_well` (the mean of the two class values) and `merged_foreground`
   (bands and wells as one class). Dice, recall and Hausdorff distances are NaN when the ground truth lacks the class,
