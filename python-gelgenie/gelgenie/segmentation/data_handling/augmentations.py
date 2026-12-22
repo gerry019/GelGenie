@@ -5,7 +5,7 @@
 import albumentations as albu
 
 
-def _flips_and_rotations():
+def flips_and_rotations():
     """Spatial transforms (image and mask are transformed together).  90-degree rotations swap height and width."""
     return [
         albu.OneOf([
@@ -24,7 +24,7 @@ def get_nondestructive_training_augmentation():
     flips and rotations.
     :return: Albumentations transform pipeline.
     """
-    return albu.Compose(_flips_and_rotations())
+    return albu.Compose(flips_and_rotations())
 
 
 def get_training_augmentation():
@@ -33,7 +33,7 @@ def get_training_augmentation():
     operations like compression and weaker augmentations like flips/rotations.
     :return: Albumentations transform pipeline.
     """
-    return albu.Compose(_flips_and_rotations() + [
+    return albu.Compose(flips_and_rotations() + [
         # Pixel-level transforms (only the image is changed)
         albu.OneOf([  # Brightness
             albu.RandomBrightnessContrast(brightness_limit=0.1, contrast_limit=0.0, p=1),

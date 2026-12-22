@@ -16,6 +16,7 @@ from gelgenie.segmentation.data_handling import (get_nondestructive_training_aug
 from gelgenie.segmentation.data_handling.dataloaders import ImageDataset, ImageMaskDataset
 from gelgenie.segmentation.data_handling.smart_batching import SimilarSizeBatchSampler
 from gelgenie.segmentation.helper_functions.general_functions import extract_image_names_from_folder
+from gelgenie.segmentation.helper_functions.segments import IGNORE_LABEL
 
 
 def unpad(array, orig_height, orig_width):
@@ -260,6 +261,42 @@ def test_training_and_validation_images_are_percentile_normalised(make_gel_set):
                                              batch_size=1, percentile_norm=True)
     for loader in (train_loader, val_loader):
         assert loader.dataset[0]['image'].max() == pytest.approx(1)  # 0.9 without normalisation
+
+
+def test_signal_aware_augmentations_keep_labelled_objects_visible(make_gel_set):
+    from gelgenie.segmentation.data_handling.signal_augmentations import (MIN_CONTRAST_TO_NOISE, SignalAwareAugmentation,
+                                                                          noise_level, object_contrasts)
+    mask = synthetic_mask((192, 256))
+    image = image_from_mask(mask, noise=0.01).astype(np.float32) / 255
+    augment, visible = SignalAwareAugmentation(), []
+    augment.set_random_seed(0)
+    for scale in [1, 1 / 16] * 30:  # also dark gels
+        out = augment(image=image * np.float32(scale), mask=mask)
+        assert out['image'].dtype == np.float32
+        assert out['image'].shape == out['mask'].shape
+        assert 0 <= out['image'].min() < out['image'].max() <= 1  # never blank
+        assert set(np.unique(out['mask'])) <= {0, 1, 2, IGNORE_LABEL}
+        visible += list(object_contrasts(out['image'], out['mask'])
+                        >= MIN_CONTRAST_TO_NOISE * noise_level(out['image'], out['mask']))
+    assert np.mean(visible) > 0.9
+
+
+def test_fading_ignores_only_bands_that_become_invisible():
+    from gelgenie.segmentation.data_handling.signal_augmentations import fade_objects
+    mask = synthetic_mask((192, 256))
+    image = image_from_mask(mask, noise=0.01).astype(np.float32) / 255
+    faded, labels = fade_objects(image, mask, np.random.default_rng(0), strength=(0.4, 0.5))
+    assert np.array_equal(labels, mask) and faded[mask > 0].mean() < image[mask > 0].mean()
+    faded, labels = fade_objects(image, mask, np.random.default_rng(0), strength=(0.001, 0.002))
+    ignored = (labels == IGNORE_LABEL) & (mask > 0)
+    assert ignored.any() and np.array_equal(labels[~(labels == IGNORE_LABEL)], mask[~(labels == IGNORE_LABEL)])
+    assert faded[ignored].mean() == pytest.approx(image[mask == 0].mean(), abs=0.02)  # looks like background
+
+
+def test_weak_and_signal_aware_augmentations_exclude_each_other(make_gel_set):
+    image_dir, mask_dir, _ = make_gel_set()
+    with pytest.raises(RuntimeError, match='not both'):
+        loaders(str(image_dir), str(mask_dir), weak_augmentations=True, signal_aware_augmentations=True)
 
 
 @pytest.mark.slow

@@ -8,6 +8,7 @@ from torch.utils.data import DataLoader, get_worker_info
 
 from gelgenie.segmentation.data_handling.dataloaders import ImageMaskDataset, find_images
 from .augmentations import get_training_augmentation, get_nondestructive_training_augmentation
+from .signal_augmentations import SignalAwareAugmentation
 from .smart_batching import SimilarSizeBatchSampler, pad_and_collate
 
 
@@ -55,7 +56,7 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
                                n_channels, val_percent, batch_size, num_workers, apply_augmentations,
                                weak_augmentations, padding, individual_padding, minmax_norm, num_classes: int = None,
                                invert_images: bool = False, segments=None, smart_batching: bool = False,
-                               percentile_norm: bool = False):
+                               percentile_norm: bool = False, signal_aware_augmentations: bool = False):
     """
     Prepares a matched training and validation dataloader for training a segmentation model.
     :param dir_train_img: Path of directory of training set images, or a list of directories
@@ -81,6 +82,8 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
                            batch instead of the largest image of the dataset (needs padding)
     :param percentile_norm: (Bool) Whether to stretch the 0.1-99.9% percentile range of each image to 0-1 (not together
                             with minmax_norm)
+    :param signal_aware_augmentations: (Bool) With apply_augmentations, scale the intensity changes to each gel's own bands
+                                       and simulate hard cases (see signal_augmentations; not with weak_augmentations)
     :return: Training dataloader, Validation dataloader, number of training images, number of validation images
     """
     if smart_batching and not padding:
@@ -94,7 +97,11 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
         dir_val_img, dir_val_mask = dir_train_img, dir_train_mask
 
     augmentations = None
-    if apply_augmentations:
+    if weak_augmentations and signal_aware_augmentations:
+        raise RuntimeError('Choose either weak_augmentations or signal_aware_augmentations, not both.')
+    if apply_augmentations and signal_aware_augmentations:
+        augmentations = SignalAwareAugmentation()
+    elif apply_augmentations:
         augmentations = get_nondestructive_training_augmentation() if weak_augmentations else get_training_augmentation()
 
     shared = dict(n_channels=n_channels, minmax_norm=minmax_norm, percentile_norm=percentile_norm, num_classes=num_classes,
