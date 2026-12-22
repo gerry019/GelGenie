@@ -46,6 +46,8 @@ Package root is `python-gelgenie/gelgenie/`, split into:
   - `networks/` — U-Net / MONAI model gateways (`model_configure`). `[model] norm = "group"` swaps every BatchNorm layer for
     GroupNorm (`normalisation.py`; default `"batch"`).
   - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep,
+    `signal_augmentations.py` (`signal_aware_augmentations = true`: noise scaled to each gel's bands, faded bands, saturation etc.;
+    bands faded out of sight get `IGNORE_LABEL`, which the losses skip; off by default),
     `smart_batching.py` (`smart_batching = true`: batch similar sizes, pad per batch; off by default).
   - `training/` — `core_training.py` (`TrainingHandler`), `devices.py` (all CPU/CUDA/MPS/TPU differences), `losses.py`
     (soft Dice loss, U-Net weight map), setup helpers, and a large

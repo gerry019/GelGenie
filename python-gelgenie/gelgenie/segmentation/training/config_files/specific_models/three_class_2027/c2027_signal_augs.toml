@@ -1,0 +1,75 @@
+# Step 2 of the 2027 model improvements: signal-aware augmentations, without the changes of step 1 (BatchNorm, and images
+# without normalisation).  Everything else is as in c2027_percentile_groupnorm.toml.
+# Run with: gelseg_train --parameter_config <this file>
+# To train for longer, resume with load_checkpoint = 300 and a higher epochs (a multiple of 100).
+
+experiment_name = "c2027_signal_augs"
+base_dir = "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/models"
+
+[processing]
+base_hardware = "MA_mac"   # Label for where training runs, saved with the run config
+device = "MPS"
+
+[data]
+n_channels = 1
+batch_size = 2
+num_workers = 1
+val_percent = 10     # not used: the validation folders are given below
+dir_train_img = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/images"]
+dir_train_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/masks"]
+dir_val_img = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/val_images"]
+dir_val_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/matthew_gels_2/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/nathan_gels/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/quantitation_ladder_gels/val_masks",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/zenodo_oct_2026/stella_gels_for_finetuning/val_masks"]
+split_training_dataset = false
+apply_augmentations = true
+padding = true
+individual_padding = false
+smart_batching = true
+weak_augmentations = false
+signal_aware_augmentations = true     # see data_handling/signal_augmentations.py
+minmax_norm = false
+percentile_norm = false
+
+[model]
+model_name = "smp_unet"
+classes = 3     # background, band, well
+in_channels = 1
+encoder_name = "resnet18"
+norm = "batch"
+
+[training]
+loss = ["dice", "crossentropy"]
+loss_component_weighting = [1, 1]
+class_loss_weighting = false
+class_loss_weight_damper = [1.0, 1.0, 1.0]
+lr = 1e-4
+epochs = 300
+grad_scaler = true     # as in C2026, but has no effect on MPS, which trains in float32
+load_checkpoint = false     # new run, from random weights
+optimizer_type = "adam"
+scheduler_type = "CosineAnnealingWarmRestarts"
+save_checkpoint = true
+checkpoint_frequency = 1
+model_cleanup_frequency = 5
+model_cleanup_metric = "Mean Band-Well Dice Score"   # called "Dice Score" in the C2026 config
+wandb_track = true
+wandb_entity = "gertrude-university-of-malta"
+wandb_project = "digital-discovery-paper"
+
+[training.scheduler_specs]
+restart_period = 100
