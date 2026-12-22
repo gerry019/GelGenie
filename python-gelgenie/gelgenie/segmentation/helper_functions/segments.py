@@ -22,6 +22,7 @@ bands as background), and a model's predictions are converted back to the shared
 import numpy as np
 
 SHARED_LABELS = {'background': 0, 'band': 1, 'well': 2}
+IGNORE_LABEL = 255  # mask pixels the losses skip (only set by the signal-aware augmentations, never in mask files)
 KNOWN_SEGMENTS = tuple(name for name in SHARED_LABELS if name != 'background')  # ('band', 'well')
 DEFAULT_SEGMENTS = {2: ['band'], 3: ['band', 'well']}  # for configs that only give the number of classes
 

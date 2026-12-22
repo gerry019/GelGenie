@@ -43,17 +43,20 @@ def unet_weight_map(mask, wc=None, w0=10, sigma=5):
     return w
 
 
-def dice_loss(probabilities, true_one_hot):
+def dice_loss(probabilities, true_one_hot, counted=None):
     """
     Soft Dice loss for training: 1 - the mean over classes (background included) of the Dice of each class, with the
     pixels of the whole batch pooled together.
     :param probabilities: Softmax output, [N, C, H, W]
     :param true_one_hot: One-hot ground truth, [N, C, H, W]
+    :param counted: Which pixels count, [N, H, W] (None: all of them)
     :return: 0-d tensor between 0 (perfect) and 1
     """
     if probabilities.shape != true_one_hot.shape:
         raise ValueError(f'Dice loss inputs differ in shape: {tuple(probabilities.shape)} and '
                          f'{tuple(true_one_hot.shape)}')
+    if counted is not None:
+        probabilities, true_one_hot = probabilities * counted[:, None], true_one_hot * counted[:, None]
     dims = (0, 2, 3)  # pool the batch and the pixels, keep the classes
     intersection = (probabilities * true_one_hot).sum(dim=dims)
     total = probabilities.sum(dim=dims) + true_one_hot.sum(dim=dims)

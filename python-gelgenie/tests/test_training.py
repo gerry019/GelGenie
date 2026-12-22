@@ -12,6 +12,7 @@ import torch.nn.functional as F
 
 from conftest import synthetic_mask
 from gelgenie.segmentation.evaluation.predict import unpad_slices
+from gelgenie.segmentation.helper_functions.segments import IGNORE_LABEL
 from gelgenie.segmentation.training.devices import TrainingDevice
 from gelgenie.segmentation.training.losses import dice_loss
 from gelgenie.segmentation.training import environment_setup as es
@@ -162,6 +163,21 @@ def test_well_only_model_trains_on_band_and_well_masks(make_gel_set, tmp_path):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize('loss', ['dice', 'crossentropy', 'unet_weighted_crossentropy'])
+def test_losses_skip_ignored_pixels(make_gel_set, tmp_path, loss):
+    from collections import defaultdict
+    image_dir, mask_dir, _ = make_gel_set(n=1)
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path, loss=[loss], loss_component_weighting=[1])
+    masks = torch.from_numpy(synthetic_mask().astype(np.int64))[None]
+    ignored = torch.zeros_like(masks, dtype=torch.bool)
+    ignored[:, :20] = True
+    logits = torch.rand(1, 3, *masks.shape[1:])
+    changed = torch.where(ignored[:, None], torch.rand_like(logits) * 10, logits)
+    masks[ignored] = IGNORE_LABEL
+    values = [trainer.loss_calculation(x, masks, defaultdict(float)) for x in (logits, changed)]
+    assert torch.isfinite(values[0]) and values[0] == pytest.approx(values[1].item())
+
+
 def test_resume_keeps_the_wandb_id(make_gel_set, tmp_path):
     image_dir, mask_dir, _ = make_gel_set(num_classes=2)
     first = make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs')

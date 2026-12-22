@@ -44,7 +44,7 @@ from ..helper_functions.general_functions import create_dir_if_empty, create_sum
 from ..helper_functions.training_logs import (MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE, class_dice_name,
                                               current_metric_name, darkened_dice_name, load_training_logs)
 from ..evaluation.predict import unpad_slices
-from ..helper_functions.segments import SHARED_LABELS, complete_model_config, to_shared_labels
+from ..helper_functions.segments import IGNORE_LABEL, SHARED_LABELS, complete_model_config, to_shared_labels
 from ..metrics.object_metrics import count_found_objects, find_labelled_objects, percentage
 from ..metrics.validation_dice import as_one_hot, validation_dice_scores
 from ..plotting.training_figures import plot_stats, visualise_segmentation
@@ -228,6 +228,7 @@ class TrainingHandler:
         # crossentropy reduction/weighting is switched off when the weighting is done separately (weighted losses)
         weighted_loss = 'weighted' in ' '.join(self.loss_definition)
         self.crossentropy_loss_fn = nn.CrossEntropyLoss(
+            ignore_index=IGNORE_LABEL,
             reduction='none' if weighted_loss else 'mean',
             weight=self.class_weighting if (not weighted_loss and self.class_weighting_enabled) else None)
 
@@ -389,9 +390,12 @@ class TrainingHandler:
         epoch_metrics.  Values are added as tensors, which stay on the device until the end of the epoch.
         """
         full_losses = []
+        counted = true_masks != IGNORE_LABEL
+        class_masks = true_masks * counted  # ignored pixels need a valid class, but do not count
         for lossfn, loss_weight in zip(self.loss_definition, self.loss_function_weighting):
             if lossfn == 'dice':
-                loss = dice_loss(F.softmax(masks_pred, dim=1).float(), as_one_hot(true_masks, self.net.n_classes))
+                loss = dice_loss(F.softmax(masks_pred, dim=1).float(), as_one_hot(class_masks, self.net.n_classes),
+                                 counted)
                 epoch_metrics['Dice Loss'] += loss.detach()
             elif lossfn == 'crossentropy':
                 loss = self.crossentropy_loss_fn(masks_pred, true_masks)
@@ -399,7 +403,7 @@ class TrainingHandler:
             elif lossfn == 'unet_weighted_crossentropy':
                 loss = self.crossentropy_loss_fn(masks_pred, true_masks)
                 class_weights = self.class_weighting.cpu().numpy() if self.class_weighting_enabled else None
-                weighting = np.stack([unet_weight_map(mask.cpu().numpy(), wc=class_weights) for mask in true_masks])
+                weighting = np.stack([unet_weight_map(mask.cpu().numpy(), wc=class_weights) for mask in class_masks])
                 weighting = torch.from_numpy(weighting).to(device=loss.device, dtype=loss.dtype)
                 loss = (loss * weighting).sum() / weighting.sum()
                 epoch_metrics['Cross-Entropy Loss'] += loss.detach()
