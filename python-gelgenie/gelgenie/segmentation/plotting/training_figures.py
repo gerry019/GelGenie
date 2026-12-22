@@ -24,7 +24,7 @@ def plot_stats(stats_dict, keynames, experiment_log_dir, filename):
             num_plots += 1
             valid_keys.append(key)
 
-    f, ax = plt.subplots(num_plots, 1, figsize=(10, 7))
+    f, ax = plt.subplots(num_plots, 1, figsize=(10, max(7, 2.2 * num_plots)))
 
     if not isinstance(ax, np.ndarray):  # hacky, better fix?
         ax = [ax]

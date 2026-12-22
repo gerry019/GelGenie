@@ -113,10 +113,35 @@ def test_training_records_new_metric_names_and_stage(make_gel_set, tmp_path):
     make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs').full_training()
     log = pd.read_csv(tmp_path / 'runs' / 'run' / 'training_logs' / 'training_stats.csv')
     for column in ('Mean Band-Well Dice Score', 'Merged Foreground Dice Score', 'Band Dice Score', 'Well Dice Score',
-                   'Validation Loss', 'Training Loss', 'Stage', 'Epoch'):
+                   'Validation Loss', 'Training Loss', 'Stage', 'Epoch', 'Bands Found (%)', 'Faint Bands Found (%)',
+                   'Wells Found (%)', 'False Bands', 'False Wells', 'Band Dice Score (4x darker)',
+                   'Well Dice Score (16x darker)'):
         assert column in log, column
     assert log['Stage'].tolist() == [0]
     assert (tmp_path / 'runs' / 'run' / 'config.toml').exists()
+
+
+@pytest.mark.slow
+def test_validation_extras_and_sample_frequency(make_gel_set, tmp_path):
+    from conftest import ThresholdModel
+    image_dir, mask_dir, names = make_gel_set(num_classes=3, shapes=[(96, 128), (95, 130)])
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', epochs=5, sample_frequency=2,
+                           darkened_validation=[16])
+    trainer.net = ThresholdModel(3)  # finds everything in the original gels, and nothing in the darkened ones
+    samples = tmp_path / 'runs' / 'run' / 'segmentation_samples'
+    for epoch, expected in ((1, []), (2, [2]), (3, [2]), (4, [2, 4]), (5, [2, 4, 5])):  # 5 is the last epoch
+        scores, sample = trainer.eval_epoch(epoch)
+        assert sorted(p.name for p in samples.iterdir()) == sorted(f'sample_epoch_{e}_{n}.pdf' for e in expected
+                                                                    for n in names)
+        assert bool(sample) == (epoch in expected)
+    assert scores['Bands Found (%)'] == scores['Wells Found (%)'] == 100
+    assert scores['False Bands'] == scores['False Wells'] == 0
+    assert scores['Band Dice Score'] == pytest.approx(1)
+    assert scores['Band Dice Score (16x darker)'] == pytest.approx(0, abs=1e-3)
+
+    off = make_trainer(image_dir, mask_dir, 3, tmp_path / 'other', sample_frequency=0, darkened_validation=[])
+    scores, sample = off.eval_epoch(1)
+    assert not sample and not any('darker' in name for name in scores)
 
 
 @pytest.mark.slow
@@ -243,9 +268,9 @@ def test_one_epoch_on_a_stand_in_tpu(make_gel_set, tmp_path, fake_tpu):
     image_dir, mask_dir, _ = make_gel_set(num_classes=3)
     trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', device='tpu')
     trainer.full_training()
-    batches = len(trainer.train_loader) + len(trainer.val_loader)
+    batches = len(trainer.train_loader) + len(trainer.val_loader) * (1 + len(trainer.darkened_val_sets))
     assert fake_tpu['autocast'] == len(trainer.train_loader)
-    assert fake_tpu['sync'] == batches  # once per training step and per validation batch
+    assert fake_tpu['sync'] == batches  # once per training step and per validation batch, darkened ones included
     assert fake_tpu['save'] == 1
     assert (tmp_path / 'runs' / 'run' / 'checkpoints' / 'checkpoint_epoch_1.pth').exists()
 

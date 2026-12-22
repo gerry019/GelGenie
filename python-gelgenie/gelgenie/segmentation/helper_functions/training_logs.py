@@ -41,6 +41,11 @@ def class_dice_name(segment):
     return CLASS_DICE_NAMES.get(segment, f'Class {segment} Dice Score')
 
 
+def darkened_dice_name(segment, factor):
+    """Log column of a class's validation Dice on gels that are `factor` times darker, e.g. 'Band Dice Score (4x darker)'."""
+    return f'{class_dice_name(segment)} ({factor:g}x darker)'
+
+
 def current_metric_name(name):
     """Translates a metric name from an older log or config (e.g. 'Dice Score') to the current one."""
     return LEGACY_COLUMNS.get(name, name)

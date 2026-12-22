@@ -42,6 +42,10 @@ optimizer_type = 'adam' # Use adam optimizer
 scheduler_type = false  # No scheduler is used
 save_checkpoint = true # Whether model checkpoints are saved
 checkpoint_frequency = 1 # How often checkpoints are saved (per epoch)
+sample_frequency = 10 # Save example validation segmentations every N epochs, and after the last one (0: never)
+# darkened_validation: list of darkening factors, each a separate test.  [4, 16] also logs the validation Dice with all pixel
+# values divided by 4 (a dim exposure), and by 16 (like 12-bit camera data saved in a 16-bit file).  [] turns this off
+darkened_validation = [4, 16]
 wandb_track = true # Whether to track training with wandb (skipped with a warning if wandb is not installed)
 wandb_project = 'gelgenie' # wandb project to log to
 wandb_entity = '' # wandb team/user to log to ('' = your default entity)

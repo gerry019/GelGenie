@@ -10,7 +10,10 @@ An experiment folder (<base_dir>/<experiment_name>/) holds:
   * checkpoints/checkpoint_epoch_<N>.pth: network, optimiser and scheduler weights, plus the epoch, training stage
     and wandb run id;
   * training_logs/: one training_stats*.csv per session (see helper_functions/training_logs.py) and their plots;
-  * segmentation_samples/: example validation predictions.
+  * segmentation_samples/: example validation predictions, every sample_frequency epochs.
+
+Besides the losses and Dice scores, each validation logs the bands and wells found (metrics/object_metrics.py) and the
+Dice on darkened copies of the validation gels (darkened_validation).  Neither affects training or the 'best' epoch.
 
 Training stages: the first run is stage 0.  Starting from a checkpoint with fine_tune = true begins a new stage
 (1, 2, ...); a plain resume (fine_tune = false) continues the checkpoint's stage.  Every logged epoch records its
@@ -39,8 +42,10 @@ from .training_setup import core_setup
 from ..data_handling import prep_train_val_dataloaders
 from ..helper_functions.general_functions import create_dir_if_empty, create_summary_table
 from ..helper_functions.training_logs import (MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE, class_dice_name,
-                                              current_metric_name, load_training_logs)
+                                              current_metric_name, darkened_dice_name, load_training_logs)
+from ..evaluation.predict import unpad_slices
 from ..helper_functions.segments import SHARED_LABELS, complete_model_config, to_shared_labels
+from ..metrics.object_metrics import count_found_objects, find_labelled_objects, percentage
 from ..metrics.validation_dice import as_one_hot, validation_dice_scores
 from ..plotting.training_figures import plot_stats, visualise_segmentation
 from .losses import dice_loss, unet_weight_map
@@ -138,6 +143,7 @@ class TrainingHandler:
         self.checkpoint_saving = training_parameters['save_checkpoint']
         self.checkpoint_save_frequency = training_parameters['checkpoint_frequency']  # save every N epochs
         self.model_cleanup_frequency = training_parameters['model_cleanup_frequency']  # 0: never delete checkpoints
+        self.sample_frequency = training_parameters['sample_frequency']  # example figures every N epochs (0: never)
         # old configs may use an older metric name (e.g. 'Dice Score'): translate it to the current one
         self.model_cleanup_metric = current_metric_name(training_parameters['model_cleanup_metric'])
 
@@ -162,6 +168,11 @@ class TrainingHandler:
             raise RuntimeError(f'Checkpoint cleanup ranks epochs by {self.model_cleanup_metric}, which needs a '
                                f'validation set: add one, set model_cleanup_metric to a training loss, or set '
                                f'model_cleanup_frequency to 0.')
+
+        # copies of the validation gels that are this many times darker, scored in every validation
+        self.darkened_val_sets = {factor: self.val_loader.dataset.darkened(factor)
+                                  for factor in training_parameters['darkened_validation']} if self.val_loader else {}
+        self._labelled_objects = {}  # bands and wells of each validation gel, filled in by the first validation
 
         # 7. Loss functions.  Comes after the data, since class weights are computed from the training masks.
         self._set_up_losses(training_parameters)
@@ -434,11 +445,13 @@ class TrainingHandler:
 
     def eval_epoch(self, epoch):
         """
-        Runs one validation epoch, and saves example predictions for the first three batches.
+        Runs one validation epoch.  Every sample_frequency epochs, and in the last one, it also saves example predictions
+        for the first three batches.
         :param epoch: Current epoch number (for display and sample file names)
-        :return: Validation loss and Dice scores averaged over the epoch, and the first sample (for wandb)
+        :return: Validation loss and scores of the epoch, and the first sample if there is one (for wandb)
         """
-        epoch_metrics = defaultdict(float)
+        epoch_metrics, object_counts = defaultdict(float), []
+        save_samples = self.sample_frequency > 0 and (epoch % self.sample_frequency == 0 or epoch == self.max_epochs)
         seg_sample_package = {}
         self.net.eval()
         with torch.no_grad():
@@ -453,13 +466,43 @@ class TrainingHandler:
                 for name, value in scores.items():
                     epoch_metrics[name] += value
 
-                if b_index < 3:  # example outputs
+                object_counts += self._count_objects(masks_pred, batch, b_index)
+                for factor, dataset in self.darkened_val_sets.items():
+                    dark_image = dataset[b_index]['image'][None].to(self.device.torch_device, dtype=torch.float32)
+                    dark_scores = validation_dice_scores(self.net(dark_image), true_masks, self.segments)
+                    self.device.sync()
+                    for name in self.segments:
+                        epoch_metrics[darkened_dice_name(name, factor)] += dark_scores[class_dice_name(name)]
+
+                if save_samples and b_index < 3:  # example outputs
                     sample = self._save_validation_sample(images, masks_pred, true_masks, scores, epoch,
                                                           batch['image_name'][0])
                     if b_index == 0:
                         seg_sample_package = sample
 
-        return self._epoch_averages(epoch_metrics, len(self.val_loader)), seg_sample_package
+        averages = self._epoch_averages(epoch_metrics, len(self.val_loader))
+        return {**averages, **self._object_scores(object_counts)}, seg_sample_package
+
+    def _count_objects(self, masks_pred, batch, index):
+        """Counts the bands and wells found in one validation gel (validation uses one gel per batch, in a fixed order)."""
+        dataset, crop = self.val_loader.dataset, unpad_slices(batch)
+        if index not in self._labelled_objects:
+            truth = to_shared_labels(batch['mask'][0].numpy()[crop], self.segments)
+            self._labelled_objects[index] = find_labelled_objects(truth, dataset.raw_grey(dataset.image_names[index]))
+        predicted = masks_pred[0].argmax(dim=0).cpu().numpy()[crop]
+        return count_found_objects(to_shared_labels(predicted, self.segments), self._labelled_objects[index], self.segments)
+
+    def _object_scores(self, object_counts):
+        """Log entries for the bands and wells found, over all validation gels together (% found, number of false ones)."""
+        scores = {}
+        for name in self.segments:
+            totals = pd.DataFrame([row for row in object_counts if row['class'] == name]).sum(numeric_only=True)
+            title = f'{name.capitalize()}s'
+            scores[f'{title} Found (%)'] = percentage(totals['found'], totals['labelled'])
+            if name == 'band':
+                scores['Faint Bands Found (%)'] = percentage(totals['faint_found'], totals['faint'])
+            scores[f'False {title}'] = int(totals['false'])
+        return scores
 
     def _save_validation_sample(self, images, masks_pred, true_masks, scores, epoch, image_name):
         """Saves a figure of the first image of a validation batch and returns its arrays (for wandb)."""
@@ -498,7 +541,12 @@ class TrainingHandler:
         else:
             dice = [MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE] + \
                    [class_dice_name(name) for name in self.segments]
-            plots = [['Training Loss', 'Validation Loss'], dice, ['Learning Rate']]
+            found = [f'{name.capitalize()}s Found (%)' for name in self.segments]
+            if 'band' in self.segments:
+                found.append('Faint Bands Found (%)')
+            plots = [['Training Loss', 'Validation Loss'], dice, found, ['Learning Rate']]
+            if self.darkened_val_sets:
+                plots.insert(3, [darkened_dice_name(name, f) for name in self.segments for f in self.darkened_val_sets])
         return plots + [['Dice Loss', 'Cross-Entropy Loss']]  # skipped if a loss is not used
 
     def _step_scheduler(self, epoch_metrics):
