@@ -60,6 +60,8 @@ Some settings to be aware of:
 
 - **What the model segments:** set `segments` in the `[model]` section to `["band"]`, `["well"]` or `["band", "well"]`.  Alternatively, set only `classes`: 2 means bands only and 3 means bands and wells.  The masks are converted to match automatically.
 - **Class weighting:** `class_loss_weighting = true` weights the loss by how rare each class is in the training masks.  The weights are computed automatically, and `class_loss_weight_damper` can scale them (one multiplier per class, background included).
+- **Validation:** besides the Dice scores, every validation logs the share of bands, faint bands and wells found, and the Dice on darkened copies of the validation gels (`darkened_validation`, `[]` turns it off).
+- **Example segmentations:** saved every `sample_frequency` epochs (default 10; 0 turns them off).
 - **Hardware:** set `device` in the `[processing]` section to `"cpu"`, `"gpu"` (CUDA, or Apple Silicon if there is no CUDA) or `"tpu"` (requires PyTorch/XLA).  If the requested device is not available, training falls back to another one.
 
 For a full explanation of all the config options, run `gelseg_train --help`, or see the comments in `gelgenie/segmentation/training/config_files/defaults/global_defaults.toml`, which also lists the default values.  
@@ -123,6 +125,7 @@ This writes one figure, `path/to/output/figures/<folder>/<gel>.png`, showing the
 | `figures/<dataset>/<gel>.png` | Every model's result on the gel, side by side.  With masks: the ground truth and an error map for each model |
 | `per_model/<model>/<dataset>/<gel>/` | Only with `--model_outputs`: everything one model made for one gel (listed below) |
 | `metrics/band/`, `metrics/well/`, `metrics/mean_band_well/`, `metrics/merged_foreground/` | With masks: per-gel metrics, mean ± SD and means per dataset, one folder per metric group |
+| `metrics/objects_found/` | With masks: how many labelled bands and wells were found, how many faint bands, and how many false ones |
 | `comparison_table.md` | With masks: every metric group side by side |
 | `run_info.toml` | With `--run_name`: the settings, models and gels of the run |
 
@@ -151,6 +154,8 @@ evaluate(models, gels, 'path/to/output', device='mps', model_outputs=True)  # sc
 ```
 
 Both write the output folder described above (`model_outputs=True` is the `--model_outputs` flag) and support band-only, well-only and band + well models.  Several models can be compared by listing them, and `select_gel_sets` picks whole test sets from a data folder (as `quick_seg --data_root --test_set` does).  Other options include test-time augmentation (`tta`), `percentile_norm`, `minmax_norm` and inverted images (`gel_sets_from_folders(..., invert=True)`).
+
+`evaluate(..., darkening=[4, 16])` also scores the models on copies of the gels that are 4 and 16 times darker, which shows whether a model copes with other intensity ranges.  `evaluate_benchmarks` runs `evaluate` on several test sets and writes their main scores to `benchmark_summary.md`.  By default these are `main` (the test set to report), `most_difficult_gels` (10 gels, to see quickly whether a change helps) and `validation`; the results of the last two go into `additional_benchmarks/`.
 
 Two complete examples are in `gelgenie/scripts/`: `gertrude_thesis_regen_results.py` compares several models on a test set, and `gertrude_thesis_with_lane_analysis.py` follows the same evaluation with a lane analysis of every gel.
 

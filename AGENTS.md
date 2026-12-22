@@ -51,16 +51,17 @@ Package root is `python-gelgenie/gelgenie/`, split into:
     `config_files/` tree of TOML configs (`defaults/`, and `specific_models/` with `nat_comms_2025_configs/` and
     the new `three_class_2027/`).
   - `evaluation/` — the evaluation library and the `quick_seg` CLI (`__init__.py`). `core_functions.py` has the
-    pipelines: `evaluate()` (scores, figures, tables) and `segment()` (no masks). The older
+    pipelines: `evaluate()` (scores, figures, tables), `evaluate_benchmarks()` (several test sets, `benchmark_summary.md`)
+    and `segment()` (no masks). The older
     `segment_and_quantitate` / `segment_and_plot` interface is deprecated and lives in `legacy_paper_functions.py`,
     only for the paper scripts. Each model's label and
     confidence maps are only saved with `model_outputs=True` (`quick_seg --model_outputs`), one folder per gel:
     `per_model/<model>/<dataset>/<gel>/`. The simplest `quick_seg` use is in the README (Quick start). The building blocks are
     `models.py` (`Method`, `load_model`, classical and precomputed methods), `test_sets.py` (`GelSet`,
-    `select_gel_sets`, presets such as `main`), `predict.py`, `tables.py`
+    `select_gel_sets`, presets such as `main`, `most_difficult_gels`, `validation`), `predict.py`, `tables.py`
     (per-image, mean ± SD and per-dataset tables) and `run_folder.py` (named runs, `run_info.toml`). New comparison
     scripts should be thin wrappers over these (see `gelgenie/scripts/gertrude_thesis_regen_results.py`).
-  - `metrics/`: `segmentation_metrics.py` (evaluation metrics, see below) and `validation_dice.py` (Dice logged during
+  - `metrics/`: `segmentation_metrics.py` (evaluation metrics, see below), `object_metrics.py` (bands and wells found) and `validation_dice.py` (Dice logged during
     training).
   - `plotting/`: `evaluation_figures.py` (overlays, error maps, label and confidence maps) and `training_figures.py`
     (metric curves, example validation segmentations).
@@ -201,6 +202,11 @@ Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Both components take 
   (bands and wells as one class). Dice, recall and Hausdorff distances are NaN when the ground truth lacks the class,
   and precision is NaN without predictions. Means skip NaN and report n. Training validation keeps its own eps convention
   (an empty class scores 1), so old logs stay comparable.
+- **Python — benchmarks:** `main` (15 test gels) is the number to report. `most_difficult_gels` (10 test and
+  validation gels, a fixed list partly picked for low scores) and the darkened gels are for choosing between ideas. Faint
+  bands (contrast below 2% of the file's range) and darkening use the raw grey levels, before normalisation, so models with
+  different preprocessing stay comparable.
+  Training validation logs the same found/darkened scores (`darkened_validation`), but they never pick the `best` epoch.
 - **Python:** dataloaders, augmentations, training metrics (per-class Dice), visualisation, and the
   lane analysis support 3 classes.
 - **Java — works:** the **DJL/TorchScript** inference path splits the output into separate
