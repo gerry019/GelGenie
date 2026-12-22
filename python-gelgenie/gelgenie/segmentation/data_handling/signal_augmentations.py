@@ -18,6 +18,7 @@ from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
 from gelgenie.segmentation.data_handling.augmentations import flips_and_rotations
+from gelgenie.segmentation.data_handling.dataloaders import percentile_rescale
 from gelgenie.segmentation.helper_functions.segments import IGNORE_LABEL
 
 MIN_CONTRAST_TO_NOISE = 2  # a band counts as visible if its contrast is at least this many noise SDs
@@ -169,12 +170,15 @@ class SignalAwareAugmentation:
     Works on single-channel images (float32, 0-1), whether or not they were normalised.
     """
 
-    def __init__(self, min_peak=1 / 16):
+    def __init__(self, min_peak=1 / 16, percentile_norm=False):
         """
         :param min_peak: Darkest images to simulate: their brightest pixel is at this fraction of the full range (1/16: like
                          12-bit camera data saved in a 16-bit file)
+        :param percentile_norm: Whether the model gets percentile-normalised images.  They are then normalised again after
+                                the changes, instead of simulating dark images, so they fill 0-1 as they do at inference
         """
         self.min_peak = min_peak
+        self.percentile_norm = percentile_norm
         self.geometry_and_blur = albu.Compose(flips_and_rotations() + [
             albu.OneOf([albu.AdvancedBlur(p=1), albu.MotionBlur(p=1)], p=0.3)])
         self.quality = albu.Compose([
@@ -213,6 +217,8 @@ class SignalAwareAugmentation:
             image = add_noise(image, mask, rng)
         image = self.quality(image=self._full_range(image))['image']
 
+        if self.percentile_norm:
+            return {'image': percentile_rescale(image), 'mask': mask}
         if rng.random() < 0.5:  # a new exposure; otherwise the original brightness
             peak = _log_uniform(rng, self.min_peak, 1)
         return {'image': np.clip(image, 0, 1) * np.float32(peak), 'mask': mask}

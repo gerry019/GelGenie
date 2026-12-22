@@ -101,7 +101,7 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
         raise RuntimeError('signal_aware_augmentations needs apply_augmentations = true, weak_augmentations = false and '
                            'single-channel images (n_channels = 1).')
     if apply_augmentations and signal_aware_augmentations:
-        augmentations = SignalAwareAugmentation()
+        augmentations = SignalAwareAugmentation(percentile_norm=percentile_norm)
     elif apply_augmentations:
         augmentations = get_nondestructive_training_augmentation() if weak_augmentations else get_training_augmentation()
 

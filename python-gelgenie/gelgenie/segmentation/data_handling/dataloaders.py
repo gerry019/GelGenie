@@ -73,6 +73,12 @@ def _rescale(image, low, high):
     return (image.astype(np.float32) - low) / (high - low)
 
 
+def percentile_rescale(image):
+    """Stretches the 0.1-99.9% percentile range of an image to 0-1, and clips the pixels outside it."""
+    low, high = np.percentile(image, (0.1, 99.9)).astype(np.float32)
+    return _rescale(np.clip(image, low, high), low, high)
+
+
 class ImageDataset(Dataset):
     def __init__(self, images_dir, n_channels: int, padding: bool = False,
                  individual_padding=False, image_names=None, augmentations=None,
@@ -168,9 +174,8 @@ class ImageDataset(Dataset):
 
         if self.minmax_norm:
             return _rescale(image, image.min(), image.max())
-        if self.percentile_norm:  # discards the top and bottom 0.1% of pixels
-            low, high = np.percentile(image, (0.1, 99.9)).astype(np.float32)
-            return _rescale(np.clip(image, low, high), low, high)
+        if self.percentile_norm:
+            return percentile_rescale(image)
         if image.dtype not in (np.uint8, np.uint16):
             raise RuntimeError(f'Image type {image.dtype} not recognized, only accepts uint8 or uint16 for now.')
         return image.astype(np.float32) / np.iinfo(image.dtype).max

@@ -30,6 +30,7 @@ classes = 2     # Number of output channels (background + segmented classes)
                         # Defaults from classes (2: ["band"], 3: ["band", "well"]); set it for well-only models.
 in_channels = 1 # Number of input channels
 norm = 'batch'  # Normalisation layers: 'batch' (BatchNorm) or 'group' (GroupNorm instead of every BatchNorm layer)
+input_transforms = []   # Views of the image the network sees, e.g. ['linear', 'asinh', 'local_contrast'] ([]: the image itself)
 
 [training]
 loss = ['dice', 'crossentropy']

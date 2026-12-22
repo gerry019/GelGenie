@@ -281,6 +281,18 @@ def test_signal_aware_augmentations_keep_labelled_objects_visible(make_gel_set):
     assert np.mean(visible) > 0.9
 
 
+def test_signal_aware_augmentations_fill_the_range_of_percentile_normalised_images(make_gel_set):
+    image_dir, mask_dir, _ = make_gel_set(n=1, noise=0.02)
+    train_loader, _, _, _ = loaders(str(image_dir), str(mask_dir), batch_size=1, percentile_norm=True,
+                                    apply_augmentations=True, signal_aware_augmentations=True)
+    train_loader.dataset.augmentations.set_random_seed(0)
+    for _ in range(30):
+        image = train_loader.dataset[0]['image']
+        assert image.dtype == torch.float32
+        assert image.min() == 0 and image.max() == pytest.approx(1)
+        assert (image == image.max()).sum() > 1  # the top 0.1% is clipped, so a hot pixel cannot squash the gel
+
+
 def test_fading_ignores_only_bands_that_become_invisible():
     from gelgenie.segmentation.data_handling.signal_augmentations import fade_objects
     mask = synthetic_mask((192, 256))
