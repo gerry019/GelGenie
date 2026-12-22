@@ -293,10 +293,12 @@ def test_fading_ignores_only_bands_that_become_invisible():
     assert faded[ignored].mean() == pytest.approx(image[mask == 0].mean(), abs=0.02)  # looks like background
 
 
-def test_weak_and_signal_aware_augmentations_exclude_each_other(make_gel_set):
+@pytest.mark.parametrize('conflict', [dict(weak_augmentations=True), dict(apply_augmentations=False), dict(n_channels=3)])
+def test_signal_aware_augmentations_reject_conflicting_settings(make_gel_set, conflict):
     image_dir, mask_dir, _ = make_gel_set()
-    with pytest.raises(RuntimeError, match='not both'):
-        loaders(str(image_dir), str(mask_dir), weak_augmentations=True, signal_aware_augmentations=True)
+    settings = {'apply_augmentations': True, 'signal_aware_augmentations': True, **conflict}
+    with pytest.raises(RuntimeError, match='signal_aware_augmentations needs'):
+        loaders(str(image_dir), str(mask_dir), **settings)
 
 
 @pytest.mark.slow

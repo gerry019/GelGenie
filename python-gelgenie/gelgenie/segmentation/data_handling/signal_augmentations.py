@@ -24,10 +24,16 @@ MIN_CONTRAST_TO_NOISE = 2  # a band counts as visible if its contrast is at leas
 NOISE_FLOOR = 0.003  # lowest noise SD assumed, as a fraction of the gel's brightest pixel (about one 8-bit grey level)
 
 
+def _log_uniform(rng, low, high):
+    """Random factor between low and high, spread evenly on a log scale (halving is as likely as doubling)."""
+    return float(np.exp(rng.uniform(np.log(low), np.log(high))))
+
+
 def noise_level(image, mask):
     """Noise SD of the background: from the differences between each pixel and its neighbours, which cancel smooth signal."""
     kernel = np.array([[0, -1, 0], [-1, 4, -1], [0, -1, 0]], np.float32) / np.sqrt(20)  # keeps the SD of white noise
-    differences = np.abs(cv2.filter2D(image, -1, kernel)[mask == 0])
+    every_4th = (slice(None, None, 4),) * 2  # plenty of pixels for a median, and several times faster
+    differences = np.abs(cv2.filter2D(image, -1, kernel)[every_4th][mask[every_4th] == 0])
     return max(1.4826 * float(np.median(differences)) if differences.size else 0, NOISE_FLOOR * float(image.max()))
 
 
@@ -69,23 +75,11 @@ def _fill_from_borders(image, hole, max_pixels=3000):
     if small_hole.all():
         return smooth
 
-    # one equation per hole pixel: its number of neighbours x its value - its neighbours in the hole = its known neighbours
-    number = np.full(small_hole.shape, -1)
-    number[small_hole] = np.arange(small_hole.sum())
-    rows, cols = np.nonzero(small_hole)
-    neighbours, total = np.zeros(len(rows)), np.zeros(len(rows))
-    entries = []
-    for down, right in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-        y, x = rows + down, cols + right
-        exists = (y >= 0) & (y < size[1]) & (x >= 0) & (x < size[0])
-        y, x, own = y[exists], x[exists], np.flatnonzero(exists)
-        neighbours[own] += 1
-        in_hole = small_hole[y, x]
-        total[own[~in_hole]] += known[y[~in_hole], x[~in_hole]]
-        entries.append((own[in_hole], number[y[in_hole], x[in_hole]]))
-    own, other = (np.concatenate(part) for part in zip(*entries))
-    equations = sparse.coo_matrix((-np.ones(len(own)), (own, other)), shape=(len(rows),) * 2) + sparse.diags(neighbours)
-    known[small_hole] = spsolve(equations.tocsc(), total)
+    # one equation per hole pixel: its number of neighbours x its value - the sum of its neighbours = 0
+    differences = [sparse.diags([-np.ones(n - 1), np.r_[1, np.full(n - 2, 2), 1], -np.ones(n - 1)], [-1, 0, 1]) for n in size]
+    unknown = small_hole.ravel()
+    equations = sparse.kronsum(*differences, format='csr')[unknown]
+    known[small_hole] = spsolve(equations[:, unknown].tocsc(), -equations[:, ~unknown] @ known[~small_hole])
     filled = cv2.resize(known, image.shape[::-1], interpolation=cv2.INTER_LINEAR)
     return np.where(hole, filled, smooth)
 
@@ -95,13 +89,13 @@ def fade_objects(image, mask, rng, max_fraction=0.4, strength=(0.05, 0.6)):
     Fades up to max_fraction of the labelled objects into their surroundings, to `strength` times their contrast.
     Those that become invisible are marked with IGNORE_LABEL.
     """
-    objects, count = ndi.label((mask > 0) & (mask != IGNORE_LABEL))
+    objects, count = ndi.label(mask > 0)
     if not count:
         return image, mask
     limit = MIN_CONTRAST_TO_NOISE * (noise := noise_level(image, mask))
     image, mask, boxes = image.copy(), mask.copy(), ndi.find_objects(objects)
     for number in 1 + rng.choice(count, rng.integers(1, max(1, round(max_fraction * count)) + 1), replace=False):
-        factor = np.exp(rng.uniform(*np.log(strength)))
+        factor = _log_uniform(rng, *strength)
         sides = boxes[number - 1]
         margin = 3 + min(side.stop - side.start for side in sides) // 3  # bands glow a little beyond their label
         box = tuple(slice(max(0, side.start - margin - 6), side.stop + margin + 6) for side in sides)
@@ -124,7 +118,7 @@ def fade_objects(image, mask, rng, max_fraction=0.4, strength=(0.05, 0.6)):
 def change_gamma(image, rng, limits=(0.7, 1.4)):
     """Bends the grey levels between 0 and the brightest pixel, which stay in place."""
     peak = image.max()
-    return peak * (image / peak) ** np.float32(np.exp(rng.uniform(*np.log(limits))))
+    return peak * cv2.pow(image / peak, _log_uniform(rng, *limits))
 
 
 def add_background_gradient(image, rng, max_strength=0.3):
@@ -166,8 +160,7 @@ def add_noise(image, mask, rng):
     if not len(contrasts):
         return image
     most = max((np.percentile(contrasts, 10) / MIN_CONTRAST_TO_NOISE) ** 2 - noise ** 2, 0) ** 0.5
-    noisy = image + np.float32(rng.uniform(0, most)) * rng.standard_normal(image.shape, dtype=np.float32)
-    return np.clip(noisy, 0, None)
+    return image + np.float32(rng.uniform(0, most)) * rng.standard_normal(image.shape, dtype=np.float32)
 
 
 class SignalAwareAugmentation:
@@ -200,8 +193,6 @@ class SignalAwareAugmentation:
         return np.clip(image / image.max(), 0, 1).astype(np.float32)
 
     def __call__(self, image, mask):
-        if image.ndim != 2:
-            raise ValueError('Signal-aware augmentations need single-channel images (n_channels = 1).')
         peak, rng = float(image.max()), self.rng
         if peak == 0:
             return {'image': image, 'mask': mask}
@@ -223,5 +214,5 @@ class SignalAwareAugmentation:
         image = self.quality(image=self._full_range(image))['image']
 
         if rng.random() < 0.5:  # a new exposure; otherwise the original brightness
-            peak = np.exp(rng.uniform(np.log(self.min_peak), 0))
+            peak = _log_uniform(rng, self.min_peak, 1)
         return {'image': np.clip(image, 0, 1) * np.float32(peak), 'mask': mask}

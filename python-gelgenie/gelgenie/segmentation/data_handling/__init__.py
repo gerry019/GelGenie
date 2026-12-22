@@ -97,8 +97,9 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
         dir_val_img, dir_val_mask = dir_train_img, dir_train_mask
 
     augmentations = None
-    if weak_augmentations and signal_aware_augmentations:
-        raise RuntimeError('Choose either weak_augmentations or signal_aware_augmentations, not both.')
+    if signal_aware_augmentations and (weak_augmentations or not apply_augmentations or n_channels != 1):
+        raise RuntimeError('signal_aware_augmentations needs apply_augmentations = true, weak_augmentations = false and '
+                           'single-channel images (n_channels = 1).')
     if apply_augmentations and signal_aware_augmentations:
         augmentations = SignalAwareAugmentation()
     elif apply_augmentations:

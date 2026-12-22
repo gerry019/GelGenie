@@ -162,7 +162,6 @@ def test_well_only_model_trains_on_band_and_well_masks(make_gel_set, tmp_path):
     assert torch.load(run / 'checkpoints' / 'checkpoint_epoch_1.pth')['segments'] == ['well']
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize('loss', ['dice', 'crossentropy', 'unet_weighted_crossentropy'])
 def test_losses_skip_ignored_pixels(make_gel_set, tmp_path, loss):
     from collections import defaultdict
@@ -178,6 +177,7 @@ def test_losses_skip_ignored_pixels(make_gel_set, tmp_path, loss):
     assert torch.isfinite(values[0]) and values[0] == pytest.approx(values[1].item())
 
 
+@pytest.mark.slow
 def test_resume_keeps_the_wandb_id(make_gel_set, tmp_path):
     image_dir, mask_dir, _ = make_gel_set(num_classes=2)
     first = make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs')

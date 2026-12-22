@@ -272,6 +272,7 @@ class TrainingHandler:
                            ['Training set images', str(self.train_image_count)],
                            ['Validation set images', str(self.val_image_count)],
                            ['Augmentations', str(data_parameters['apply_augmentations'])],
+                           ['Signal-aware augmentations', str(data_parameters['signal_aware_augmentations'])],
                            ['Checkpoints', str(self.checkpoint_saving)],
                            ['Optimizer', training_parameters['optimizer_type']],
                            ['Scheduler', training_parameters['scheduler_type']],
@@ -405,6 +406,7 @@ class TrainingHandler:
                 class_weights = self.class_weighting.cpu().numpy() if self.class_weighting_enabled else None
                 weighting = np.stack([unet_weight_map(mask.cpu().numpy(), wc=class_weights) for mask in class_masks])
                 weighting = torch.from_numpy(weighting).to(device=loss.device, dtype=loss.dtype)
+                weighting = weighting * counted
                 loss = (loss * weighting).sum() / weighting.sum()
                 epoch_metrics['Cross-Entropy Loss'] += loss.detach()
             elif lossfn == 'simple_weighted_crossentropy':
