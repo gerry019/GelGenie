@@ -7,6 +7,7 @@ Evaluation pipelines: run segmentation methods on sets of gels, then score, plot
 
   * evaluate(): with ground-truth masks.  Scores every method (metrics.segmentation_metrics), saves its
     label maps, a comparison figure per gel and the metric tables (evaluation.tables).
+  * evaluate_benchmarks(): evaluate() on several test sets (e.g. the main one and the most difficult gels), with a summary.
   * segment(): without masks.  Saves the label maps and a comparison figure per gel.
 
 The older interface used by the paper's scripts (segment_and_quantitate, segment_and_plot) is in
@@ -22,6 +23,8 @@ Output layout of evaluate() (segment() writes the first two):
                                                                               file one method made for one gel
                                                                               (see evaluation_figures.save_label_maps)
     metrics/<group>/per_image.csv, summary.csv, summary.md, by_dataset.csv   one folder per metric group
+    metrics/objects_found/per_image.csv, summary.csv                          bands and wells found (object_metrics)
+    metrics/darkened/per_image.csv, summary.csv                               only with darkening: Dice on darker gels
     comparison_table.md                                                       all groups side by side
     run_info.toml                                                             if run_info is given
 """
@@ -38,9 +41,12 @@ from gelgenie.segmentation.data_handling.dataloaders import ImageDataset, ImageM
 from gelgenie.segmentation.evaluation.models import describe, shared_preprocessing
 from gelgenie.segmentation.evaluation.predict import predict, unpad_slices
 from gelgenie.segmentation.evaluation.run_folder import write_run_info
-from gelgenie.segmentation.evaluation.tables import comparison_markdown, write_group_tables
+from gelgenie.segmentation.evaluation.tables import (benchmark_markdown, comparison_markdown, summarise_darkened,
+                                                    summarise_objects, write_extra_tables, write_group_tables)
+from gelgenie.segmentation.evaluation.test_sets import select_gel_sets
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
 from gelgenie.segmentation.helper_functions.segments import KNOWN_SEGMENTS, to_model_labels, to_shared_labels
+from gelgenie.segmentation.metrics.object_metrics import count_found_objects, find_labelled_objects
 from gelgenie.segmentation.metrics.segmentation_metrics import GROUPS, score_image
 from gelgenie.segmentation.plotting.evaluation_figures import (class_colours, display_stretch, save_comparison_figure,
                                                                save_label_maps)
@@ -103,12 +109,19 @@ def _panel_title(method, scores):
     return f'{method.label} (Dice: {", ".join(parts)})' if parts else method.label
 
 
+def _darkened_scores(method, dataset, index, gt, factor, device, tta):
+    """Band and well Dice of a model on a darkened copy of a gel."""
+    prediction = predict(method, dataset.darkened(factor)[index], None, device, tta)
+    scores = score_image(prediction.labels, gt, method.segments, hausdorff=False)
+    return {f'{name}_dice': scores[name]['dice'] for name in method.segments}
+
+
 def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_norm, device, colours, figures,
-         model_outputs, confidence_figures, hausdorff, run_info):
+         model_outputs, confidence_figures, hausdorff, run_info, darkening=()):
     """
     The loop shared by evaluate() and segment(): runs every method on every gel and saves the figures and model
     outputs.  With score, also scores each prediction against the gel's mask.
-    :return: {metric group: list of per-image rows} (empty without score)
+    :return: {metric group, 'objects_found' or 'darkened': list of per-image rows} (empty without score)
     """
     device, colours, preprocessing = _prepare(methods, device, colours, minmax_norm)
     create_dir_if_empty(output_folder)
@@ -127,6 +140,7 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
             rows_slice, cols_slice = unpad_slices(sample)
             gray = sample['image'][0, rows_slice, cols_slice].numpy()
             gt = sample['mask'][rows_slice, cols_slice].numpy().astype(np.uint8) if score else None
+            labelled = find_labelled_objects(gt, dataset.raw_grey(dataset.image_names[index])) if score else None
             gt_boundaries = {}  # ground-truth boundaries, computed once per gel for the Hausdorff distances
             images.append(f'{gel_set.name}/{name}')
             panels = []
@@ -148,6 +162,15 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
                         'width': gt.shape[1], 'runtime_s': prediction.runtime_s}
                 for group, values in scores.items():
                     rows[group].append({**base, **values})
+                gel = {key: base[key] for key in ('method', 'dataset', 'image')}
+                rows['objects_found'] += [{**gel, **counts} for counts in
+                                          count_found_objects(prediction.labels, labelled, method.segments)]
+                if darkening and method.is_model:  # other methods have no network to run again
+                    original = {f'{name}_dice': scores[name]['dice'] for name in method.segments}
+                    rows['darkened'].append({**gel, 'darkened': 1, **original})
+                    rows['darkened'] += [{**gel, 'darkened': factor, **_darkened_scores(method, dataset, index, gt, factor,
+                                                                                       device, tta)}
+                                         for factor in darkening]
                 if figures:
                     # the ground truth the method is scored against: classes it does not segment count as background
                     method_gt = to_shared_labels(to_model_labels(gt, method.segments), method.segments)
@@ -171,7 +194,7 @@ def _describe_set(gel_set):
 
 def evaluate(methods, gel_sets, output_folder, tta=False, percentile_norm=False, minmax_norm=None, device='cpu',
              colours=None, figures=True, model_outputs=False, confidence_figures=True, hausdorff=True, title=None,
-             run_info=None):
+             run_info=None, darkening=()):
     """
     Runs every method on every gel, scores it against the ground truth and writes the results (see module docstring).
     :param methods: list of evaluation.models.Method (labels must differ)
@@ -188,16 +211,49 @@ def evaluate(methods, gel_sets, output_folder, tta=False, percentile_norm=False,
     :param hausdorff: Compute Hausdorff distances (the slowest metric)
     :param title: Title of comparison_table.md
     :param run_info: dict of settings to save in run_info.toml (None: no file), with the methods and gels added
-    :return: {metric group: per-image pandas DataFrame}
+    :param darkening: List of darkening factors, each a separate test.  For every factor, the models are run again on
+                      copies of the gels with all pixel values divided by it.  (4, 16) scores each gel three times: as it
+                      is, 4x darker (a dim exposure) and 16x darker (12-bit camera data saved in a 16-bit file, which
+                      only uses 1/16 of the range).  Empty: only the original gels
+    :return: {metric group, 'objects_found' or 'darkened': per-image pandas DataFrame}
     """
     rows = _run(methods, gel_sets, output_folder, True, tta, percentile_norm, minmax_norm, device, colours, figures,
-                model_outputs, confidence_figures, hausdorff, run_info)
+                model_outputs, confidence_figures, hausdorff, run_info, darkening)
     labels = [m.label for m in methods]
     metrics_folder = os.path.join(output_folder, 'metrics')
     tables = {group: write_group_tables(metrics_folder, group, rows[group], labels) for group in GROUPS if rows[group]}
+    for name, summarise_rows in (('objects_found', summarise_objects), ('darkened', summarise_darkened)):
+        if rows[name]:
+            tables[name] = write_extra_tables(metrics_folder, name, rows[name], summarise_rows)
     with open(os.path.join(output_folder, 'comparison_table.md'), 'w') as f:
         f.write(comparison_markdown(tables, title or os.path.basename(os.path.normpath(output_folder)), labels))
     return tables
+
+
+def evaluate_benchmarks(methods, data_root, output_folder, benchmarks=('main', 'most_difficult_gels', 'validation'),
+                        darkening=(4, 16), title=None, run_info=None, **settings):
+    """
+    Runs evaluate() on several test sets and writes their main scores to benchmark_summary.md.  The first benchmark is
+    the one to report: its results go straight into output_folder, and the others into
+    output_folder/additional_benchmarks/<name>/.
+    :param data_root: Folder searched for the gels (see test_sets.select_gel_sets)
+    :param benchmarks: Names of test_sets.PRESETS, or a dict {name: list of GelSet}
+    :param darkening: List of darkening factors, each a separate test (see evaluate())
+    :param settings: Other settings of evaluate(), used for every benchmark
+    :return: {benchmark: tables returned by evaluate()}
+    """
+    if not isinstance(benchmarks, dict):
+        benchmarks = {name: select_gel_sets(data_root, name) for name in benchmarks}
+    title = title or os.path.basename(os.path.normpath(output_folder))
+    results = {}
+    for number, (name, gel_sets) in enumerate(benchmarks.items()):
+        folder = output_folder if number == 0 else os.path.join(output_folder, 'additional_benchmarks', name)
+        info = None if run_info is None else {**run_info, 'test_set': name, 'darkening': list(darkening)}
+        results[name] = evaluate(methods, gel_sets, folder, title=title if number == 0 else f'{title}: {name}',
+                                 run_info=info, darkening=darkening, **settings)
+    with open(os.path.join(output_folder, 'benchmark_summary.md'), 'w') as f:
+        f.write(benchmark_markdown(results, f'{title}: benchmarks', [m.label for m in methods]))
+    return results
 
 
 def segment(methods, gel_sets, output_folder, tta=False, percentile_norm=False, minmax_norm=None, device='cpu',

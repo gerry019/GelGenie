@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: The GelGenie Authors
 # SPDX-License-Identifier: Apache-2.0
 
+import copy
 import os
 
 import cv2
@@ -99,6 +100,7 @@ class ImageDataset(Dataset):
         self.augmentations = augmentations
         self.padding = padding
         self.individual_padding = individual_padding
+        self.darken_by = None  # see darkened()
 
         self.image_names = find_images(images_dir) if image_names is None else list(image_names)
         if not self.image_names:
@@ -129,12 +131,32 @@ class ImageDataset(Dataset):
             image = cv2.cvtColor(image, conversions[channels, n_channels])
         return image
 
+    def darkened(self, factor):
+        """
+        A copy of this dataset with every image `factor` times darker, to test how well a model copes with other intensity
+        ranges.  Images are darkened before any normalisation, and stored with 16-bit precision: a factor of 16 gives
+        what a 12-bit camera image looks like in a 16-bit file.
+        """
+        if factor < 1:
+            raise ValueError(f'The darkening factor must be at least 1, got {factor}.')
+        dataset = copy.copy(self)
+        dataset.darken_by = factor
+        return dataset
+
+    def raw_grey(self, filename):
+        """Grey levels of an image as a fraction of its file type's range: inverted if requested, but not normalised."""
+        image = self.channel_converter(imageio.v2.imread(filename), 1)
+        full_range = np.iinfo(image.dtype).max
+        return (full_range - image if self.invert_images else image).astype(np.float32) / full_range
+
     def load_image(self, filename):
         """Reads an image, converts its channels, inverts it if requested and normalises it to 0-1 (float32)."""
         image = self.channel_converter(imageio.v2.imread(filename), self.n_channels)
 
         if self.invert_images:  # for dark bands on a light background
             image = np.iinfo(image.dtype).max - image
+        if self.darken_by:
+            image = np.round(image / np.iinfo(image.dtype).max * 65535 / self.darken_by).astype(np.uint16)
 
         if self.minmax_norm:
             return _rescale(image, image.min(), image.max())

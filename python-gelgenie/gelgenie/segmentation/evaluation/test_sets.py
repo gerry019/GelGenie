@@ -6,8 +6,8 @@ Choosing the gels to evaluate on.
 
 A GelSet is one folder of gel images (optionally with a matching folder of masks), with a name used in tables and
 output folders.  GelSets can be built from explicit folders (`gel_sets_from_folders`) or found under a data root
-(`select_gel_sets`), which looks for every folder holding `test_images/` + `test_masks/`, such as the per-lab folders
-of the GelGenie Zenodo datasets.  Named presets pick standard subsets.
+(`select_gel_sets`), which looks for every folder holding `test_images/` + `test_masks/` (or `val_images/` +
+`val_masks/`), such as the per-lab folders of the GelGenie Zenodo datasets.  Named presets pick standard subsets.
 """
 
 import os
@@ -19,12 +19,33 @@ from gelgenie.segmentation.helper_functions.general_functions import extract_ima
 # test masks of the October 2026 Zenodo set without visible/labelled wells
 NO_WELL_IMAGES = ('132', 'UVP01947May172019', '25_NEB')
 
-# Named subsets of a data root (matched as substrings of the test folders' paths relative to the root)
+# Difficult validation and test gels of the October 2026 Zenodo set, none used to train the C2026 models: many faint bands,
+# or bands and wells that both C2026 models miss.  Use it to see quickly whether a change helps.  The gels were partly
+# picked for their low scores, so the main test set stays the number to report.
+MOST_DIFFICULT_GELS = {
+    ('external_gels', 'test'): ['20210113-3 elements-4% agaroase  L R LR LMR from 18nt to 24nt-90V90min',
+                                '20211120-2%  agarose 90V 65min ratio test of 250nM and 450nM',
+                                '20211207 ATP blocker test- 5mM ATP on 7 different groups of DX structure 90v90min'],
+    ('matthew_gels', 'test'): ['205'],
+    ('matthew_gels', 'val'): ['224'],
+    ('quantitation_ladder_gels', 'test'): ['25_NEB'],
+    ('quantitation_ladder_gels', 'val'): ['33_NEB'],
+    ('stella_gels_for_finetuning', 'test'): ['t_2'],
+    ('stella_gels_for_finetuning', 'val'): ['v_1', 'v_2'],
+}
+
+# Named subsets of a data root (matched as substrings of the test folders' paths relative to the root).
+# splits: which of the test and validation folders to use (default: test); gels: only these, per (folder, split)
 PRESETS = {
     # 22 images: every test folder of the October 2026 Zenodo set
     'multiclass_partition': dict(datasets=['zenodo_oct_2026'], exclude_datasets=[], exclude_images=[]),
     # 15 images: the main test set of Gertrude's thesis (partition minus External group E and the no-well images)
     'main': dict(datasets=['zenodo_oct_2026'], exclude_datasets=['external_gels'], exclude_images=list(NO_WELL_IMAGES)),
+    # 10 images: difficult gels (see MOST_DIFFICULT_GELS)
+    'most_difficult_gels': dict(datasets=['zenodo_oct_2026'], exclude_datasets=[], exclude_images=[], splits=('test', 'val'),
+                 gels=MOST_DIFFICULT_GELS),
+    # 18 images: every validation folder of the October 2026 Zenodo set
+    'validation': dict(datasets=['zenodo_oct_2026'], exclude_datasets=[], exclude_images=[], splits=('val',)),
     # 4 images: External group E
     'external1': dict(datasets=['external_gels'], exclude_datasets=[], exclude_images=[]),
     # 3 images: Oncimmune (band-only labels)
@@ -102,20 +123,41 @@ def gel_sets_from_folders(image_dirs, mask_dirs=None, invert=False, image_paths=
     return sets
 
 
-def find_gel_sets(data_root):
-    """Every folder under data_root holding test_images/ and test_masks/, named by its path relative to data_root."""
+def find_gel_sets(data_root, split='test'):
+    """
+    Every folder under data_root holding <split>_images/ and <split>_masks/, named by its path relative to data_root
+    (plus the split, unless it is 'test').
+    """
+    images, masks = f'{split}_images', f'{split}_masks'
     sets = []
     for dirpath, dirnames, _ in sorted(os.walk(data_root)):
-        if 'test_images' in dirnames and 'test_masks' in dirnames:
+        if images in dirnames and masks in dirnames:
             name = relpath(dirpath, data_root)
             name = basename(normpath(data_root)) if name == '.' else name
-            sets.append(GelSet(name.replace(os.sep, '/'), join(dirpath, 'test_images'), join(dirpath, 'test_masks')))
+            name = name.replace(os.sep, '/') + ('' if split == 'test' else f'/{split}')
+            sets.append(GelSet(name, join(dirpath, images), join(dirpath, masks)))
     return sorted(sets, key=lambda s: s.name)
+
+
+def _keep_gels(sets, gels):
+    """Limits gel sets to the gels listed per (folder, split).  Raises ValueError if any of those are missing."""
+    kept = []
+    for s in sets:
+        key = (basename(dirname(normpath(s.image_dir))), basename(normpath(s.image_dir)).removesuffix('_images'))
+        if key not in gels:
+            continue
+        paths = {image_stem(p): p for p in extract_image_names_from_folder(s.image_dir)}
+        missing = [name for name in gels[key] if name not in paths]
+        if missing:
+            raise ValueError(f'Gels {missing} not found in {s.image_dir}.')
+        s.image_paths = [paths[name] for name in gels[key]]
+        kept.append(s)
+    return kept
 
 
 def select_gel_sets(data_root, preset=None, datasets=(), exclude_datasets=(), exclude_images=(), invert=()):
     """
-    Finds test folders under data_root and picks some of them.
+    Finds test folders (for some presets, validation folders) under data_root and picks some of them.
     :param preset: Name of a preset in PRESETS (its datasets are used unless datasets is given; its exclusions are
                    added to the ones given)
     :param datasets: Keep only test folders whose path contains one of these substrings
@@ -125,19 +167,27 @@ def select_gel_sets(data_root, preset=None, datasets=(), exclude_datasets=(), ex
     :return: list of GelSet (raises ValueError if none match)
     """
     datasets, exclude_datasets, exclude_images = list(datasets), list(exclude_datasets), list(exclude_images)
+    splits, gels, all_folders = ('test',), None, not (datasets or exclude_datasets)
     if preset:
         if preset not in PRESETS:
             raise ValueError(f'Unknown test set preset {preset}: choose from {list(PRESETS)}.')
         datasets = datasets or PRESETS[preset]['datasets']
         exclude_datasets += PRESETS[preset]['exclude_datasets']
         exclude_images += PRESETS[preset]['exclude_images']
+        splits, gels = PRESETS[preset].get('splits', splits), PRESETS[preset].get('gels')
 
-    sets = find_gel_sets(data_root)
+    sets = [s for split in splits for s in find_gel_sets(data_root, split)]
     if datasets:
         sets = [s for s in sets if any(d in s.name for d in datasets)]
     sets = [s for s in sets if not any(d in s.name for d in exclude_datasets)]
+    if gels:
+        sets = _keep_gels(sets, gels)
+        if sets and all_folders and len(sets) < len(gels):
+            raise ValueError(f'Test set {preset} needs gels from {list(gels)}, but only {[s.name for s in sets]} were found '
+                             f'under {data_root}.')
     if not sets:
-        raise ValueError(f'No matching test_images/ + test_masks/ folders found under {data_root}.')
+        folders = ' or '.join(f'{split}_images/ + {split}_masks/' for split in splits)
+        raise ValueError(f'No matching {folders} folders found under {data_root}.')
     for s in sets:
         s.exclude_images = tuple(exclude_images)
         s.invert = 'all' in invert or any(d in s.name for d in invert)

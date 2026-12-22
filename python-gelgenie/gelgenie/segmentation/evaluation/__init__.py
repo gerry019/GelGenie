@@ -53,7 +53,8 @@ def model_eval_load(exp_folder, eval_epoch):
 @click.option('--data_root', default=None,
               help='Instead of --input_folder: evaluate on every */test_images + */test_masks folder under this root.')
 @click.option('--test_set', default=None,
-              help='With --data_root: a named subset (main, multiclass_partition, external1, external2).')
+              help='With --data_root: a named subset (main, most_difficult_gels, validation, multiclass_partition, external1, '
+                   'external2).')
 @click.option('--datasets', multiple=True,
               help='With --data_root: only test folders whose path contains this text (repeat for several).')
 @click.option('--exclude_images', multiple=True,

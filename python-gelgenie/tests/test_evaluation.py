@@ -17,7 +17,7 @@ import toml
 from PIL import Image
 
 from conftest import ThresholdModel
-from gelgenie.segmentation.evaluation.core_functions import evaluate, segment
+from gelgenie.segmentation.evaluation.core_functions import evaluate, evaluate_benchmarks, segment
 from gelgenie.segmentation.evaluation.legacy_paper_functions import segment_and_plot, segment_and_quantitate
 from gelgenie.segmentation.evaluation.models import classical_methods, model_method
 from gelgenie.segmentation.evaluation.run_folder import prepare_run_folder
@@ -143,6 +143,45 @@ def single_class_model(segment):
     return _SingleClass()
 
 
+# ---------------------------------------------------------------- bands and wells found
+
+def test_objects_found_hand_calculated():
+    from gelgenie.segmentation.metrics.object_metrics import count_found_objects, find_labelled_objects
+    gt, grey = np.zeros((120, 120), np.uint8), np.full((120, 120), 0.1)
+    for top, brightness in ((20, 0.5), (50, 0.5), (80, 0.115)):  # two bright bands and a faint one (contrast 1.5%)
+        gt[top:top + 6, 20:50] = 1
+        grey[top:top + 6, 20:50] = brightness
+    gt[5:9, 20:50] = 2
+    gt[110, 100:105] = 1  # 5 pixels: too small to count
+    pred = np.zeros_like(gt)
+    pred[20:24, 20:50] = 1  # covers 4 of 6 rows: found
+    pred[50:52, 20:50] = 1  # 2 of 6 rows: not found, but not false either
+    pred[80:86, 20:50] = 2  # wrong class: the faint band is missed, and this is a false well
+    pred[50:56, 80:110] = 1  # nothing there: false
+    bands, wells = count_found_objects(pred, find_labelled_objects(gt, grey), ['band', 'well'])
+    assert bands == {'class': 'band', 'labelled': 3, 'found': 1, 'predicted': 3, 'false': 1, 'faint': 1, 'faint_found': 0}
+    assert wells == {'class': 'well', 'labelled': 1, 'found': 0, 'predicted': 1, 'false': 1}
+
+
+def test_objects_of_an_empty_gel():
+    from gelgenie.segmentation.metrics.object_metrics import count_found_objects, find_labelled_objects
+    empty = np.zeros((40, 40), np.uint8)
+    for row in count_found_objects(empty, find_labelled_objects(empty, empty / 1.0), ['band', 'well']):
+        assert row['labelled'] == row['found'] == row['predicted'] == row['false'] == 0
+
+
+@pytest.mark.parametrize('normalise', [False, True])
+def test_darkened_gels(make_gel_set, tmp_path, normalise):
+    """A fixed-threshold model fails on dark gels, unless they are normalised after darkening."""
+    image_dir, mask_dir, _ = make_gel_set(num_classes=3)
+    tables = evaluate([model_method(ThresholdModel(3), 'm')], gel_sets_from_folders(str(image_dir), str(mask_dir)),
+                      str(tmp_path / 'out'), darkening=[16], minmax_norm=normalise, figures=False)
+    dice = tables['darkened'].groupby('darkened')['band_dice'].mean()
+    assert dice[1] == pytest.approx(1)
+    assert dice[16] == pytest.approx(1 if normalise else 0)
+    assert 'Band Dice, 16x darker' in (tmp_path / 'out' / 'comparison_table.md').read_text()
+
+
 # ---------------------------------------------------------------- pipelines
 
 def read_summary(output, group):
@@ -161,7 +200,10 @@ def test_evaluate_band_only_well_only_and_three_class_models(make_gel_set, tmp_p
     output = tmp_path / 'out'
     tables = evaluate(methods, gel_sets_from_folders(str(image_dir), str(mask_dir)), str(output), model_outputs=True)
 
-    assert set(tables) == {'band', 'well', 'mean_band_well', 'merged_foreground'}
+    assert set(tables) == {'band', 'well', 'mean_band_well', 'merged_foreground', 'objects_found'}
+    found = tables['objects_found'].groupby(['method', 'class'])[['labelled', 'found', 'false']].sum()
+    assert found.index.tolist() == [('bands', 'band'), ('both', 'band'), ('both', 'well'), ('wells', 'well')]
+    assert (found['found'] == found['labelled']).all() and (found['false'] == 0).all()
     assert set(tables['band']['method']) == {'both', 'bands'}
     assert set(tables['well']['method']) == {'both', 'wells'}
     assert set(tables['mean_band_well']['method']) == {'both'}
@@ -218,7 +260,8 @@ def test_segment_and_quantitate_with_a_perfect_model(make_gel_set, tmp_path, num
                            num_classes=num_classes, model_outputs=True)
     assert read_summary(output, 'band').loc[('model', 'dice'), 'mean'] == pytest.approx(1.0)
     groups = sorted(p.name for p in (output / 'metrics').iterdir())
-    assert groups == (['band'] if num_classes == 2 else ['band', 'mean_band_well', 'merged_foreground', 'well'])
+    assert groups == (['band', 'objects_found'] if num_classes == 2
+                      else ['band', 'mean_band_well', 'merged_foreground', 'objects_found', 'well'])
     for name in names:
         saved = tifffile.imread(model_output(output, 'model', name, '_raw_mask.tif'))
         assert np.array_equal(saved, tifffile.imread(mask_dir / f'{name}.tif'))
@@ -364,6 +407,30 @@ def test_select_gel_sets_filters_and_excludes(make_gel_set, tmp_path):
     assert [s.invert for s in sets] == [False, True]
     with pytest.raises(ValueError, match='No matching'):
         select_gel_sets(root, datasets=['nothing'])
+
+
+def test_preset_with_listed_validation_and_test_gels(make_gel_set, tmp_path, monkeypatch):
+    import shutil
+    from gelgenie.segmentation.evaluation import test_sets
+    root = make_data_root(make_gel_set, tmp_path)
+    for kind in ('images', 'masks'):
+        shutil.copytree(root / 'zenodo/lab_a' / f'test_{kind}', root / 'zenodo/lab_a' / f'val_{kind}')
+    preset = dict(datasets=['zenodo'], exclude_datasets=[], exclude_images=[], splits=('test', 'val'),
+                  gels={('lab_a', 'val'): ['zenodo_lab_a_gel_1'], ('lab_b', 'test'): ['zenodo_lab_b_gel_0']})
+    monkeypatch.setitem(test_sets.PRESETS, 'picked', preset)
+    sets = select_gel_sets(root, 'picked')
+    assert [(s.name, len(s.images())) for s in sets] == [('zenodo/lab_b', 1), ('zenodo/lab_a/val', 1)]
+    assert len(select_gel_sets(root)) == 3  # validation folders are only used by presets that ask for them
+
+    evaluate_benchmarks([model_method(ThresholdModel(3), 'm')], str(root), str(tmp_path / 'out'),
+                        {'all': select_gel_sets(root), 'picked': sets}, darkening=(), run_info={}, figures=False)
+    summary = (tmp_path / 'out' / 'benchmark_summary.md').read_text()
+    assert '## all (4 gels)' in summary and '## picked (2 gels)' in summary
+    assert toml.load(tmp_path / 'out' / 'additional_benchmarks' / 'picked' / 'run_info.toml')['test_set'] == 'picked'
+
+    preset['gels'][('lab_b', 'test')] = ['missing']
+    with pytest.raises(ValueError, match='missing'):
+        select_gel_sets(root, 'picked')
 
 
 def test_run_folder_refuses_to_overwrite(tmp_path):

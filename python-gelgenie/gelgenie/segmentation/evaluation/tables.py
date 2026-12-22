@@ -10,7 +10,15 @@ metrics.segmentation_metrics) gets its own folder under metrics/:
     left out, so n can differ between metrics);
   * by_dataset.csv: means per method and dataset.
 
-comparison_table.md puts the summaries of every group side by side (metrics as rows, methods as columns).
+Two more folders hold scores that are not per-pixel metrics of one gel:
+
+  * objects_found/: labelled bands and wells found, faint bands found and false objects (metrics.object_metrics).
+    per_image.csv has one row per method, gel and class; summary.csv adds up the counts of all gels;
+  * darkened/: Dice on darkened copies of the gels (evaluate(darkening=...)); 'darkened' = 1 is the original gel.
+    per_image.csv has one row per method, gel and factor; summary.csv the means over gels.
+
+comparison_table.md puts the summaries of every group side by side (metrics as rows, methods as columns), and
+benchmark_summary.md the main scores of several benchmarks (evaluate_benchmarks).
 """
 
 import os
@@ -19,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
+from gelgenie.segmentation.metrics.object_metrics import FAINT_CONTRAST, percentage
 from gelgenie.segmentation.metrics.segmentation_metrics import GROUP_TITLES, GROUPS, METRIC_TITLES, SUMMARY_METRICS
 
 
@@ -93,11 +102,88 @@ def write_group_tables(metrics_folder, group, rows, methods=None):
     return table
 
 
+def summarise_objects(table):
+    """Objects found per method and class, with the counts of all gels added up."""
+    counts = ['labelled', 'found', 'faint', 'faint_found', 'predicted', 'false']
+    table = table.reindex(columns=['method', 'class'] + counts)  # a well-only model has no faint columns
+    summary = table.groupby(['method', 'class'], sort=False)[counts].sum().astype(int).reset_index()
+    summary['found_pct'] = [percentage(f, n) for f, n in zip(summary['found'], summary['labelled'])]
+    summary['faint_found_pct'] = [percentage(f, n) for f, n in zip(summary['faint_found'], summary['faint'])]
+    return summary
+
+
+def summarise_darkened(table):
+    """Mean Dice over gels per method and darkening factor."""
+    columns = [c for c in ('band_dice', 'well_dice') if c in table]
+    return table.groupby(['method', 'darkened'], sort=False)[columns].mean().reset_index()
+
+
+def write_extra_tables(metrics_folder, name, rows, summarise_rows):
+    """Writes per_image.csv and summary.csv of objects_found or darkened.  Returns the per-image DataFrame."""
+    folder = os.path.join(metrics_folder, name)
+    create_dir_if_empty(folder)
+    table = pd.DataFrame(rows)
+    table.to_csv(os.path.join(folder, 'per_image.csv'), index=False)
+    summarise_rows(table).to_csv(os.path.join(folder, 'summary.csv'), index=False)
+    return table
+
+
+def _found_text(found, total):
+    return f'{found}/{total} ({percentage(found, total):.1f}%)' if total else 'n/a'
+
+
+def objects_text_table(table, methods):
+    """Objects found (rows) x methods (columns), as text."""
+    summary = summarise_objects(table).set_index(['method', 'class'])
+    rows = {'Bands found': ('band', 'found', 'labelled'), 'Faint bands found': ('band', 'faint_found', 'faint'),
+            'False bands': ('band', 'false', None), 'Wells found': ('well', 'found', 'labelled'),
+            'False wells': ('well', 'false', None)}
+    text = {method: [] for method in methods}
+    for method in methods:
+        for name, count, total in rows.values():
+            if (method, name) not in summary.index:
+                text[method].append('n/a')
+                continue
+            row = summary.loc[(method, name)]
+            text[method].append(str(int(row[count])) if total is None else _found_text(int(row[count]), int(row[total])))
+    return pd.DataFrame(text, index=list(rows))
+
+
+def darkened_text_table(table, methods):
+    """Mean Dice per class and darkening factor (rows) x methods (columns), as text."""
+    summary = summarise_darkened(table).set_index(['method', 'darkened'])
+    rows = [(column, factor) for column in ('band_dice', 'well_dice') if column in summary
+            for factor in dict.fromkeys(table['darkened'])]
+    names = {(c, f): f'{c.split("_")[0].capitalize()} Dice, ' + ('original' if f == 1 else f'{f:g}x darker')
+             for c, f in rows}
+    text = {m: [mean_sd_text(summary[c].get((m, f), np.nan), np.nan, 1) for c, f in rows] for m in methods}
+    return pd.DataFrame(text, index=[names[row] for row in rows])
+
+
+def benchmark_markdown(results, title, methods):
+    """
+    The main scores of several benchmarks, one section each: mean Dice, bands and wells found, and Dice when darkened.
+    :param results: {benchmark name: tables returned by evaluate()}
+    """
+    text = f'# {title}\n\nDice values are means over gels; bands and wells found are totals over gels.\n'
+    for name, tables in results.items():
+        parts = [pd.DataFrame({m: [mean_sd_text(tables[g].loc[tables[g]['method'] == m, 'dice'].mean(), np.nan, 1)]
+                               for m in methods}, index=[f'{GROUP_TITLES[g]} Dice'])
+                 for g in ('band', 'well', 'mean_band_well') if g in tables]
+        parts.append(objects_text_table(tables['objects_found'], methods))
+        if 'darkened' in tables:
+            dark = darkened_text_table(tables['darkened'], methods)
+            parts.append(dark[~dark.index.str.endswith('original')])
+        gels = tables['objects_found'].groupby(['dataset', 'image']).ngroups
+        text += f'\n## {name} ({gels} gels)\n\n' + to_markdown(pd.concat(parts)) + '\n'
+    return text
+
+
 def comparison_markdown(tables, title, methods=None):
     """
     One markdown page with a section per metric group (metrics as rows, methods as columns).  A method only appears
     in the groups it is scored in, e.g. a band-only model only in the Band section.
-    :param tables: {group: per-image DataFrame}
+    :param tables: {group: per-image DataFrame}, plus objects_found and darkened if there are any
     """
     text = f'# {title}\n\nMean ± SD over gels (sample SD).  Undefined values (e.g. no ground-truth wells) are left ' \
            f'out; (n=...) shows how many gels count when that is fewer than all.\n'
@@ -107,4 +193,14 @@ def comparison_markdown(tables, title, methods=None):
         table = tables[group]
         group_methods = [m for m in (methods or dict.fromkeys(table['method'])) if m in set(table['method'])]
         text += f'\n## {GROUP_TITLES[group]}\n\n' + to_markdown(summary_text_table(table, methods=group_methods)) + '\n'
+    if 'objects_found' in tables:
+        table = tables['objects_found']
+        text += (f'\n## Bands and wells found\n\nTotals over all gels.  Faint: contrast below {FAINT_CONTRAST:.0%} of '
+                 f'the full range of the image file.  False: predicted where nothing is labelled.\n\n'
+                 + to_markdown(objects_text_table(table, methods or list(dict.fromkeys(table['method'])))) + '\n')
+    if 'darkened' in tables:
+        table = tables['darkened']
+        text += ('\n## Darkened gels\n\nMean Dice on darkened copies of the same gels.  A model that copes with any '
+                 'intensity range scores the same in every row.\n\n'
+                 + to_markdown(darkened_text_table(table, list(dict.fromkeys(table['method'])))) + '\n')
     return text
