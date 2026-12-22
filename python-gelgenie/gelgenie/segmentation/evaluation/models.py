@@ -9,6 +9,7 @@ segments (its `segments`, see helper_functions.segments), so every method is sco
 
 from dataclasses import dataclass, field
 from os.path import join
+from typing import NamedTuple
 
 import toml
 import torch
@@ -16,6 +17,13 @@ import torch
 from gelgenie.segmentation.helper_functions.segments import resolve_segments
 
 CLASSICAL_METHODS = ('watershed', 'multiotsu')
+
+
+class ImageSettings(NamedTuple):
+    """How images are prepared for a model (see data_handling.dataloaders.ImageDataset)."""
+    n_channels: int = 1
+    minmax_norm: bool = False
+    percentile_norm: bool = False
 
 
 @dataclass
@@ -28,7 +36,7 @@ class Method:
     :param net: The network (kind 'model')
     :param folder: Experiment folder (kind 'model', if loaded from one) or folder of label maps (kind 'precomputed')
     :param epoch: Checkpoint epoch (kind 'model', if loaded from a folder)
-    :param preprocessing: Image settings the model was trained with: n_channels and minmax_norm
+    :param preprocessing: ImageSettings the model was trained with (other methods: no normalisation)
     """
     label: str
     segments: list
@@ -36,7 +44,7 @@ class Method:
     net: torch.nn.Module = None
     folder: str = None
     epoch: int = None
-    preprocessing: dict = field(default_factory=dict)
+    preprocessing: ImageSettings = field(default_factory=ImageSettings)
 
     @property
     def is_model(self):
@@ -66,8 +74,9 @@ def load_model(model_dir, epoch='best', label=None):
     epoch = select_epoch(model_dir, epoch)  # resolved here so run_info records the number
     net = model_eval_load(model_dir, epoch)
     config = toml.load(join(model_dir, 'config.toml'))
-    preprocessing = {'n_channels': config['model'].get('in_channels', 1),
-                     'minmax_norm': config.get('data', {}).get('minmax_norm', False)}
+    data = config.get('data', {})
+    preprocessing = ImageSettings(config['model'].get('in_channels', 1), data.get('minmax_norm', False),
+                                  data.get('percentile_norm', False))
     return Method(label or basename(normpath(model_dir)), list(net.segments), 'model', net=net,
                   folder=str(model_dir), epoch=epoch, preprocessing=preprocessing)
 
@@ -93,18 +102,18 @@ def precomputed_method(label, folder, segments=('band',)):
     return Method(label, resolve_segments(list(segments)), 'precomputed', folder=str(folder))
 
 
-def shared_preprocessing(methods):
+def image_settings(trained_with, minmax_norm=None, percentile_norm=None):
     """
-    The image settings all models need (n_channels, minmax_norm).  Raises ValueError if they differ, since every
-    method sees the same loaded images.
+    The ImageSettings to use for a method, given those it was trained with.  minmax_norm and percentile_norm override them
+    (None: as trained); switching one on switches the other off.
     """
-    settings = {(m.preprocessing.get('n_channels', 1), m.preprocessing.get('minmax_norm', False))
-                for m in methods if m.is_model}
-    if len(settings) > 1:
-        raise ValueError(f'The models need different image preprocessing (n_channels, minmax_norm): {settings}. '
-                         f'Evaluate them in separate runs.')
-    n_channels, minmax_norm = settings.pop() if settings else (1, False)
-    return {'n_channels': n_channels, 'minmax_norm': minmax_norm}
+    if minmax_norm and percentile_norm:
+        raise ValueError('Choose either minmax_norm or percentile_norm, not both.')
+    if minmax_norm or percentile_norm:
+        return trained_with._replace(minmax_norm=bool(minmax_norm), percentile_norm=bool(percentile_norm))
+    switched_off = {name: False for name, value in (('minmax_norm', minmax_norm), ('percentile_norm', percentile_norm))
+                    if value is not None}
+    return trained_with._replace(**switched_off)
 
 
 def describe(method):

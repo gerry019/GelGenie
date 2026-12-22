@@ -19,7 +19,7 @@ from PIL import Image
 from conftest import ThresholdModel
 from gelgenie.segmentation.evaluation.core_functions import evaluate, evaluate_benchmarks, segment
 from gelgenie.segmentation.evaluation.legacy_paper_functions import segment_and_plot, segment_and_quantitate
-from gelgenie.segmentation.evaluation.models import classical_methods, model_method
+from gelgenie.segmentation.evaluation.models import ImageSettings, classical_methods, load_model, model_method
 from gelgenie.segmentation.evaluation.run_folder import prepare_run_folder
 from gelgenie.segmentation.evaluation.test_sets import GelSet, gel_sets_from_folders, select_gel_sets
 from gelgenie.segmentation.helper_functions.segments import resolve_segments, to_model_labels, to_shared_labels
@@ -180,6 +180,34 @@ def test_darkened_gels(make_gel_set, tmp_path, normalise):
     assert dice[1] == pytest.approx(1)
     assert dice[16] == pytest.approx(1 if normalise else 0)
     assert 'Band Dice, 16x darker' in (tmp_path / 'out' / 'comparison_table.md').read_text()
+
+
+def test_each_model_gets_the_images_it_was_trained_on(make_gel_set, tmp_path):
+    """Models with different normalisations can be compared in one run, also on darkened gels."""
+    image_dir, mask_dir, _ = make_gel_set(num_classes=3)
+    plain, stretched = (model_method(ThresholdModel(3), label) for label in ('plain', 'stretched'))
+    stretched.preprocessing = ImageSettings(percentile_norm=True)
+    gel_sets = gel_sets_from_folders(str(image_dir), str(mask_dir))
+    tables = evaluate([plain, stretched], gel_sets, str(tmp_path / 'out'), darkening=[16], figures=False, run_info={})
+    dice = tables['darkened'].groupby(['method', 'darkened'])['band_dice'].mean()
+    assert dice['plain', 1] == pytest.approx(1) and dice['plain', 16] == pytest.approx(0)
+    assert dice['stretched', 1] == pytest.approx(1) and dice['stretched', 16] == pytest.approx(1)
+    recorded = toml.load(tmp_path / 'out' / 'run_info.toml')['methods']
+    assert [method['percentile_norm'] for method in recorded] == [False, True]
+
+    tables = evaluate([plain, stretched], gel_sets, str(tmp_path / 'forced'), darkening=[16], figures=False,
+                      percentile_norm=False)  # an explicit setting applies to every model
+    dice = tables['darkened'].groupby(['method', 'darkened'])['band_dice'].mean()
+    assert dice['stretched', 16] == pytest.approx(0)
+
+
+def test_load_model_reads_the_image_settings_of_the_training_config(make_experiment):
+    folder, _ = make_experiment({'model_name': 'dummy', 'classes': 3, 'in_channels': 1})
+    assert load_model(str(folder), 1).preprocessing == ImageSettings()
+    config = toml.load(folder / 'config.toml')
+    config['data'] = {'percentile_norm': True}
+    (folder / 'config.toml').write_text(toml.dumps(config))
+    assert load_model(str(folder), 1).preprocessing == ImageSettings(percentile_norm=True)
 
 
 # ---------------------------------------------------------------- pipelines

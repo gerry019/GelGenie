@@ -153,7 +153,7 @@ evaluate(models, gels, 'path/to/output', device='mps', model_outputs=True)  # sc
 # segment(models, gels, 'path/to/output', device='mps')                     # figures only
 ```
 
-Both write the output folder described above (`model_outputs=True` is the `--model_outputs` flag) and support band-only, well-only and band + well models.  Several models can be compared by listing them, and `select_gel_sets` picks whole test sets from a data folder (as `quick_seg --data_root --test_set` does).  Other options include test-time augmentation (`tta`), `percentile_norm`, `minmax_norm` and inverted images (`gel_sets_from_folders(..., invert=True)`).
+Both write the output folder described above (`model_outputs=True` is the `--model_outputs` flag) and support band-only, well-only and band + well models.  Several models can be compared by listing them, and `select_gel_sets` picks whole test sets from a data folder (as `quick_seg --data_root --test_set` does).  Other options include test-time augmentation (`tta`), `percentile_norm` and `minmax_norm` (by default, each model gets the normalisation it was trained with) and inverted images (`gel_sets_from_folders(..., invert=True)`).
 
 `evaluate(..., darkening=[4, 16])` also scores the models on copies of the gels that are 4 and 16 times darker, which shows whether a model copes with other intensity ranges.  `evaluate_benchmarks` runs `evaluate` on several test sets and writes their main scores to `benchmark_summary.md`.  By default these are `main` (the test set to report), `most_difficult_gels` (10 gels, to see quickly whether a change helps) and `validation`; the results of the last two go into `additional_benchmarks/`.
 

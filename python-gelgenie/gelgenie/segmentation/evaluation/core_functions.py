@@ -38,7 +38,7 @@ from rich import print as rprint
 from tqdm import tqdm
 
 from gelgenie.segmentation.data_handling.dataloaders import ImageDataset, ImageMaskDataset
-from gelgenie.segmentation.evaluation.models import describe, shared_preprocessing
+from gelgenie.segmentation.evaluation.models import ImageSettings, describe, image_settings
 from gelgenie.segmentation.evaluation.predict import predict, unpad_slices
 from gelgenie.segmentation.evaluation.run_folder import write_run_info
 from gelgenie.segmentation.evaluation.tables import (benchmark_markdown, comparison_markdown, summarise_darkened,
@@ -65,8 +65,8 @@ def classical_methods_allowed(methods, mask_classes=2):
     return True
 
 
-def _prepare(methods, device, colours, minmax_norm):
-    """Checks the methods, moves the models to the device and works out the image settings."""
+def _prepare(methods, device, colours):
+    """Checks the methods and moves the models to the device."""
     labels = [m.label for m in methods]
     if len(set(labels)) != len(labels):
         raise ValueError(f'Every method needs its own label: got {labels}.')
@@ -74,29 +74,28 @@ def _prepare(methods, device, colours, minmax_norm):
     for method in methods:
         if method.is_model:
             method.net.to(device).eval()
-    preprocessing = shared_preprocessing(methods)
-    if minmax_norm is not None:
-        preprocessing['minmax_norm'] = minmax_norm
-    return device, colours or class_colours(), preprocessing
+    return device, colours or class_colours()
 
 
 def _folder_name(name):
     return name.replace('/', '__').replace(os.sep, '__')
 
 
-def _load_gel_set(gel_set, preprocessing, percentile_norm, with_masks):
-    """Dataset of one GelSet (images padded to a multiple of 32, masks in the shared labels), or None if empty."""
+def _load_gel_set(gel_set, settings, with_masks):
+    """
+    Dataset of one GelSet, or None if empty.  Images are prepared with the given ImageSettings and padded to a multiple
+    of 32; masks are in the shared labels.
+    """
     paths = gel_set.images()
     if not paths:
         rprint(f'[bold yellow]No images left in {gel_set.name} after exclusions: skipped.[/bold yellow]')
         return None
-    settings = dict(padding=False, individual_padding=True, image_names=paths, percentile_norm=percentile_norm,
-                    minmax_norm=preprocessing['minmax_norm'], invert_images=gel_set.invert)
+    options = dict(padding=False, individual_padding=True, image_names=paths, invert_images=gel_set.invert,
+                   **settings._asdict())
     if with_masks:
         # segments = band + well: masks are kept in the shared labels (0 background, 1 band, 2 well)
-        return ImageMaskDataset(gel_set.image_dir, gel_set.mask_dir, preprocessing['n_channels'],
-                                segments=list(KNOWN_SEGMENTS), **settings)
-    return ImageDataset(gel_set.image_dir, preprocessing['n_channels'], **settings)
+        return ImageMaskDataset(gel_set.image_dir, gel_set.mask_dir, segments=list(KNOWN_SEGMENTS), **options)
+    return ImageDataset(gel_set.image_dir, **options)
 
 
 def model_output_folder(output_folder, method_label, dataset, image_name):
@@ -123,19 +122,25 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
     outputs.  With score, also scores each prediction against the gel's mask.
     :return: {metric group, 'objects_found' or 'darkened': list of per-image rows} (empty without score)
     """
-    device, colours, preprocessing = _prepare(methods, device, colours, minmax_norm)
+    device, colours = _prepare(methods, device, colours)
+    method_settings = [image_settings(m.preprocessing, minmax_norm, percentile_norm) for m in methods]
+    base_settings = image_settings(ImageSettings(), minmax_norm, percentile_norm)  # for figures and classical methods
     create_dir_if_empty(output_folder)
     rows, images = defaultdict(list), []
 
     for gel_set in gel_sets:
         if score and not gel_set.mask_dir:
             raise ValueError(f'Gel set {gel_set.name} has no mask folder: use segment() for gels without masks.')
-        dataset = _load_gel_set(gel_set, preprocessing, percentile_norm, with_masks=score)
+        dataset = _load_gel_set(gel_set, base_settings, with_masks=score)
         if dataset is None:
             continue
+        # the same gels, prepared the way each model needs them
+        datasets = {settings: dataset.with_preprocessing(**settings._asdict())
+                    for settings in {base_settings, *method_settings}}
         set_folder = _folder_name(gel_set.name)
         for index in tqdm(range(len(dataset)), desc=gel_set.name):
-            sample = dataset[index]
+            samples = {settings: prepared[index] for settings, prepared in datasets.items()}
+            sample = samples[base_settings]
             name = sample['image_name']
             rows_slice, cols_slice = unpad_slices(sample)
             gray = sample['image'][0, rows_slice, cols_slice].numpy()
@@ -144,12 +149,12 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
             gt_boundaries = {}  # ground-truth boundaries, computed once per gel for the Hausdorff distances
             images.append(f'{gel_set.name}/{name}')
             panels = []
-            for method in methods:
+            for method, settings in zip(methods, method_settings):
                 image_folder = None
                 if model_outputs:
                     image_folder = model_output_folder(output_folder, method.label, gel_set.name, name)
                     create_dir_if_empty(image_folder)
-                prediction = predict(method, sample, gray, device, tta, work_folder=image_folder)
+                prediction = predict(method, samples[settings], gray, device, tta, work_folder=image_folder)
                 if model_outputs:
                     save_label_maps(image_folder, name, prediction.labels, prediction.confidence, colours,
                                     confidence_figures)
@@ -168,8 +173,8 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
                 if darkening and method.is_model:  # other methods have no network to run again
                     original = {f'{name}_dice': scores[name]['dice'] for name in method.segments}
                     rows['darkened'].append({**gel, 'darkened': 1, **original})
-                    rows['darkened'] += [{**gel, 'darkened': factor, **_darkened_scores(method, dataset, index, gt, factor,
-                                                                                       device, tta)}
+                    rows['darkened'] += [{**gel, 'darkened': factor, **_darkened_scores(method, datasets[settings], index, gt,
+                                                                                       factor, device, tta)}
                                          for factor in darkening]
                 if figures:
                     # the ground truth the method is scored against: classes it does not segment count as background
@@ -182,7 +187,8 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
                                        display_stretch(gray), panels, gt, colours)
 
     if run_info is not None:
-        write_run_info(output_folder, {**run_info, 'methods': [describe(m) for m in methods],
+        write_run_info(output_folder, {**run_info, 'methods': [{**describe(method), **settings._asdict()}
+                                                               for method, settings in zip(methods, method_settings)],
                                        'gel_sets': [_describe_set(s) for s in gel_sets], 'images': images})
     return rows
 
@@ -192,7 +198,7 @@ def _describe_set(gel_set):
             'invert': gel_set.invert, 'exclude_images': list(gel_set.exclude_images)}
 
 
-def evaluate(methods, gel_sets, output_folder, tta=False, percentile_norm=False, minmax_norm=None, device='cpu',
+def evaluate(methods, gel_sets, output_folder, tta=False, percentile_norm=None, minmax_norm=None, device='cpu',
              colours=None, figures=True, model_outputs=False, confidence_figures=True, hausdorff=True, title=None,
              run_info=None, darkening=()):
     """
@@ -201,8 +207,8 @@ def evaluate(methods, gel_sets, output_folder, tta=False, percentile_norm=False,
     :param gel_sets: list of evaluation.test_sets.GelSet, each with a mask folder
     :param output_folder: Folder for all outputs (created if needed)
     :param tta: Test-time augmentation (flips) for models
-    :param percentile_norm: Percentile-normalise images
-    :param minmax_norm: Min-max normalise images (None: as the models were trained)
+    :param percentile_norm: Percentile-normalise images, for every model (None: as each model was trained)
+    :param minmax_norm: Min-max normalise images, for every model (None: as each model was trained)
     :param device: Device for models ('cpu', 'mps', 'cuda' or a torch.device)
     :param colours: {1: band RGB, 2: well RGB} for maps and figures
     :param figures: Save a comparison figure per gel
@@ -256,7 +262,7 @@ def evaluate_benchmarks(methods, data_root, output_folder, benchmarks=('main', '
     return results
 
 
-def segment(methods, gel_sets, output_folder, tta=False, percentile_norm=False, minmax_norm=None, device='cpu',
+def segment(methods, gel_sets, output_folder, tta=False, percentile_norm=None, minmax_norm=None, device='cpu',
             colours=None, figures=True, model_outputs=False, confidence_figures=True, run_info=None):
     """
     Runs every method on every gel without scoring: saves a comparison figure per gel and, with model_outputs, each
