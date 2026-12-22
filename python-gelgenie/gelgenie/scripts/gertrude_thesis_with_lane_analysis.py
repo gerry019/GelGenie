@@ -23,7 +23,7 @@ import os
 import pandas as pd
 
 from gelgenie.segmentation.data_handling.dataloaders import find_masks
-from gelgenie.segmentation.evaluation.core_functions import evaluate, model_output_folder
+from gelgenie.segmentation.evaluation.core_functions import evaluate_benchmarks, model_output_folder
 from gelgenie.segmentation.evaluation.models import load_model, pick_device
 from gelgenie.segmentation.evaluation.run_folder import prepare_run_folder
 from gelgenie.segmentation.evaluation.tables import to_markdown
@@ -46,6 +46,9 @@ MODELS = [
 DATA_ROOT = f'{BASE}/data'          # searched for */test_images + */test_masks folders
 TEST_SET = 'main'                   # 'main' (thesis 15-image set), 'multiclass_partition', 'external1', 'external2'
                                     # or None for every test folder found
+EXTRA_BENCHMARKS = ['most_difficult_gels', 'validation']   # also evaluated, without a lane analysis
+DARKENING = [4, 16]                 # list of separate tests: also score the gels with all pixel values divided by 4 (a dim
+                                    # exposure), and by 16 (like 12-bit data saved in a 16-bit file).  []: off
 DATASETS = []                       # keep only test folders whose path contains one of these, e.g. ['matthew_gels']
 EXCLUDE_IMAGES = []                 # image names (no extension) to skip
 INVERT = []                         # invert test folders whose path contains one of these ('all': every folder)
@@ -119,18 +122,20 @@ if __name__ == '__main__':
     device = pick_device(DEVICE)
     methods = [load_model(folder, epoch, label) for label, folder, epoch in MODELS]
     gel_sets = select_gel_sets(DATA_ROOT, TEST_SET, DATASETS, exclude_images=EXCLUDE_IMAGES, invert=INVERT)
+    benchmarks = {TEST_SET or 'all': gel_sets, **{name: select_gel_sets(DATA_ROOT, name) for name in EXTRA_BENCHMARKS}}
     run_folder = prepare_run_folder(OUTPUT_ROOT, RUN_NAME, OVERWRITE)
     for method in methods:
         print(f'Model {method.label}: {method.folder} (epoch {method.epoch}, segments {method.segments})')
     print(f'Device: {device}')
 
-    run_info = {'run_name': RUN_NAME, 'data_root': DATA_ROOT, 'test_set': TEST_SET or '', 'device': str(device),
+    run_info = {'run_name': RUN_NAME, 'data_root': DATA_ROOT, 'device': str(device),
                 'model_outputs': True, 'lane_method': LANE_METHOD, 'ladder_sizes': LADDER_SIZES or [],
                 'lanes_on_ground_truth': LANES_ON_GROUND_TRUTH, 'area_filter': AREA_FILTER,
                 'confidence_filter': CONFIDENCE_FILTER}
     # the label maps (per_model/) are the input of the lane analysis
-    tables = evaluate(methods, gel_sets, run_folder, device=device, model_outputs=True, title=RUN_NAME,
-                      run_info=run_info)
+    results = evaluate_benchmarks(methods, DATA_ROOT, run_folder, benchmarks, DARKENING, title=RUN_NAME,
+                                  run_info=run_info, device=device, model_outputs=True)
+    tables = results[TEST_SET or 'all']
 
     check = (f'# {RUN_NAME}: thesis Table 4.9 layout\n\nTest set `{TEST_SET}`.  Mean ± SD over gels (sample SD).\n\n'
              'Sources: Foreground Dice = Mean Band-Well Dice (metrics/mean_band_well); Foreground Precision and '

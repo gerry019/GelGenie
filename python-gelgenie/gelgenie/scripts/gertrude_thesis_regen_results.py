@@ -11,13 +11,16 @@ Band-Well and Merged Foreground.  The results go to <OUTPUT_ROOT>/<RUN_NAME>/ (m
 comparison_table.md, figures/).  thesis_table_check.md lays out each band + well model like thesis Table 4.9.  The
 thesis's 'Foreground' row mixes two metric groups: its Dice is the Mean Band-Well Dice, and its precision and recall
 are the Merged Foreground values.
+
+The same scores are also computed for EXTRA_BENCHMARKS (<run>/additional_benchmarks/<benchmark>/), and benchmark_summary.md puts the main ones
+side by side, including the bands and wells found and the Dice on darkened copies of the gels.
 """
 
 import os
 
 import pandas as pd
 
-from gelgenie.segmentation.evaluation.core_functions import evaluate
+from gelgenie.segmentation.evaluation.core_functions import evaluate_benchmarks
 from gelgenie.segmentation.evaluation.models import load_model, pick_device
 from gelgenie.segmentation.evaluation.run_folder import prepare_run_folder
 from gelgenie.segmentation.evaluation.tables import mean_sd_text, summarise, to_markdown
@@ -29,19 +32,26 @@ BASE = '/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26'
 # (label, experiment folder, epoch): epoch is a number, 'best', 'best_all_stages' or 'best_from_<N>'
 MODELS = [
     ('C2026', f'{BASE}/models/C2026-3Class-Gel-Segmentation-Expanded-Aug-2026', 998),
-    ('G2023', f'{BASE}/models/G2023', 'best'),
-    ('G2024', f'{BASE}/models/G2024', 'best'),
+    ('C2026-2', f'{BASE}/models/c2026_from_scratch_smart_batching_dec_2026', 'best'),
+    # ('G2023', f'{BASE}/models/G2023', 'best'),
+    # ('G2024', f'{BASE}/models/G2024', 'best'),
 ]
 
 DATA_ROOT = f'{BASE}/data'          # searched for */test_images + */test_masks folders
 TEST_SET = 'main'                   # 'main' (thesis 15-image set), 'multiclass_partition', 'external1', 'external2'
                                     # or None for every test folder found
+EXTRA_BENCHMARKS = ['most_difficult_gels', 'validation']   # also evaluated, on 10 and 18 gels (see test_sets.PRESETS)
+DARKENING = [4, 16]                 # list of separate tests: also score the gels with all pixel values divided by 4 (a dim
+                                    # exposure), and by 16 (like 12-bit data saved in a 16-bit file).  []: off
 DATASETS = []                       # keep only test folders whose path contains one of these, e.g. ['matthew_gels']
 EXCLUDE_IMAGES = []                 # image names (no extension) to skip
 INVERT = []                         # invert test folders whose path contains one of these ('all': every folder)
 
 OUTPUT_ROOT = f'{BASE}/model_eval/prototyping'
-RUN_NAME = 'c2026_g2023_g2024_best_main_test_set'
+RUN_NAME = 'c2026_benchmark_baseline'
+
+# RUN_NAME = 'c2026_new_comp'
+# RUN_NAME = 'c2026_g2023_g2024_best_main_test_set'
 OVERWRITE = False                   # allow writing into an existing, non-empty run folder
 DEVICE = 'auto'                     # 'auto' (cuda > mps > cpu), 'cpu', 'mps' or 'cuda'
 MODEL_OUTPUTS = False               # also save each model's label and confidence maps (per_model/)
@@ -71,15 +81,17 @@ if __name__ == '__main__':
     device = pick_device(DEVICE)
     methods = [load_model(folder, epoch, label) for label, folder, epoch in MODELS]
     gel_sets = select_gel_sets(DATA_ROOT, TEST_SET, DATASETS, exclude_images=EXCLUDE_IMAGES, invert=INVERT)
+    benchmarks = {TEST_SET or 'all': gel_sets, **{name: select_gel_sets(DATA_ROOT, name) for name in EXTRA_BENCHMARKS}}
     run_folder = prepare_run_folder(OUTPUT_ROOT, RUN_NAME, OVERWRITE)
     for method in methods:
         print(f'Model {method.label}: {method.folder} (epoch {method.epoch}, segments {method.segments})')
     print(f'Device: {device}')
 
-    run_info = {'run_name': RUN_NAME, 'data_root': DATA_ROOT, 'test_set': TEST_SET or '', 'device': str(device),
+    run_info = {'run_name': RUN_NAME, 'data_root': DATA_ROOT, 'device': str(device),
                 'model_outputs': MODEL_OUTPUTS}
-    tables = evaluate(methods, gel_sets, run_folder, device=device, model_outputs=MODEL_OUTPUTS, title=RUN_NAME,
-                      run_info=run_info)
+    results = evaluate_benchmarks(methods, DATA_ROOT, run_folder, benchmarks, DARKENING, title=RUN_NAME,
+                                  run_info=run_info, device=device, model_outputs=MODEL_OUTPUTS)
+    tables = results[TEST_SET or 'all']
 
     check = (f'# {RUN_NAME}: thesis Table 4.9 layout\n\nTest set `{TEST_SET}`.  Mean ± SD over gels (sample SD).\n\n'
              'Sources: Foreground Dice = Mean Band-Well Dice (metrics/mean_band_well); Foreground Precision and '
@@ -93,4 +105,5 @@ if __name__ == '__main__':
 
     print('\n' + open(os.path.join(run_folder, 'comparison_table.md')).read())
     print('\n' + check)
+    print('\n' + open(os.path.join(run_folder, 'benchmark_summary.md')).read())
     print(f'Outputs written to {run_folder}')
