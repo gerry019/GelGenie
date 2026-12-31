@@ -46,6 +46,7 @@ Package root is `python-gelgenie/gelgenie/`, split into:
   - `networks/` — U-Net / MONAI model gateways (`model_configure`). `[model] norm = "group"` swaps every BatchNorm layer for
     GroupNorm (`normalisation.py`; default `"batch"`).
   - `data_handling/` — datasets (`ImageDataset`, `ImageMaskDataset`), augmentations, dataloader prep,
+    mask pairing (`find_masks`: the mask of `gel.tif` is `BW_gel`, else `B_gel`, else `gel`; `B_` means that only bands are labelled), `[data] exclude_images` (names to leave out of training and validation),
     `signal_augmentations.py` (`signal_aware_augmentations = true`: noise scaled to each gel's bands, faded bands, saturation etc.;
     bands faded out of sight get `IGNORE_LABEL`, which the losses skip; off by default),
     `smart_batching.py` (`smart_batching = true`: batch similar sizes, pad per batch; off by default).
@@ -214,6 +215,9 @@ Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Both components take 
   bands (contrast below 2% of the file's range) and darkening use the raw grey levels, before normalisation, so models with
   different preprocessing stay comparable.
   Training validation logs the same found/darkened scores (`darkened_validation`), but they never pick the `best` epoch.
+- **Python — band-only gels:** in gels with a `B_` mask the wells are not labelled. With `[training] ignore_unlabelled_wells = true`
+  (the default) the losses there treat background and well as one class, and these gels are left out of every validation score
+  that involves wells. Evaluation always leaves them out of the well scores. Masks without a prefix count as fully labelled.
 - **Python:** dataloaders, augmentations, training metrics (per-class Dice), visualisation, and the
   lane analysis support 3 classes.
 - **Java — works:** the **DJL/TorchScript** inference path splits the output into separate

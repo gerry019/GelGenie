@@ -549,3 +549,14 @@ def test_older_interface_is_marked_deprecated(make_gel_set, tmp_path):
         segment_and_quantitate([ThresholdModel(3)], ['model'], str(image_dir), str(mask_dir), str(tmp_path / 'a'))
     with pytest.warns(DeprecationWarning, match='segment'):
         segment_and_plot([ThresholdModel(3)], ['model'], str(image_dir), str(tmp_path / 'b'))
+
+
+@pytest.mark.parametrize('band_only', [1, 2])
+def test_wells_are_not_scored_in_band_only_gels(make_gel_set, tmp_path, band_only):
+    image_dir, mask_dir, _ = make_gel_set(n=2, band_only=band_only)
+    tables = evaluate([model_method(ThresholdModel(3), 'perfect')], [GelSet('set', str(image_dir), str(mask_dir))],
+                      str(tmp_path / 'out'), darkening=(4,))
+    assert len(tables['band']) == 2 and (tables['band']['dice'] == 1).all()
+    assert len(tables.get('well', [])) == 2 - band_only
+    objects = tables['objects_found']
+    assert (objects['false'] == 0).all() and (objects['class'] == 'well').sum() == 2 - band_only

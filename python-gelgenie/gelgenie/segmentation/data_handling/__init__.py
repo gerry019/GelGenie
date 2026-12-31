@@ -7,6 +7,7 @@ import torch
 from torch.utils.data import DataLoader, get_worker_info
 
 from gelgenie.segmentation.data_handling.dataloaders import ImageMaskDataset, find_images
+from gelgenie.segmentation.helper_functions.general_functions import image_stem
 from .augmentations import get_training_augmentation, get_nondestructive_training_augmentation
 from .signal_augmentations import SignalAwareAugmentation
 from .smart_batching import SimilarSizeBatchSampler, pad_and_collate
@@ -34,17 +35,18 @@ def _make_loader(dataset, batch_size, num_workers, shuffle, smart_batching=False
                       worker_init_fn=_seed_augmentations)
 
 
-def split_images(images_dir, val_percent, seed=0):
+def split_images(images_dir, val_percent, seed=0, exclude_images=()):
     """
     Randomly splits the images of a folder (or list of folders) into training and validation images.  The split only
     depends on the images and the seed, so a resumed run keeps the validation set of the original run.
     :param images_dir: Image folder, or a list of folders (their images are pooled before splitting)
     :param val_percent: % of the images used for validation (0-100, exclusive; at least one image)
+    :param exclude_images: Image names (without extension) to leave out
     :return: Training image paths, validation image paths
     """
     if not 0 < val_percent < 100:
         raise RuntimeError(f'val_percent must be between 0 and 100 (exclusive), got {val_percent}.')
-    image_names = find_images(images_dir)
+    image_names = find_images(images_dir, exclude_images)
     if len(image_names) < 2:
         raise RuntimeError(f'Splitting needs at least two images, found {len(image_names)} in {images_dir}.')
     n_val = max(1, int(len(image_names) * val_percent / 100))
@@ -56,7 +58,8 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
                                n_channels, val_percent, batch_size, num_workers, apply_augmentations,
                                weak_augmentations, padding, individual_padding, minmax_norm, num_classes: int = None,
                                invert_images: bool = False, segments=None, smart_batching: bool = False,
-                               percentile_norm: bool = False, signal_aware_augmentations: bool = False):
+                               percentile_norm: bool = False, signal_aware_augmentations: bool = False,
+                               exclude_images=()):
     """
     Prepares a matched training and validation dataloader for training a segmentation model.
     :param dir_train_img: Path of directory of training set images, or a list of directories
@@ -84,17 +87,26 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
                             with minmax_norm)
     :param signal_aware_augmentations: (Bool) With apply_augmentations, scale the intensity changes to each gel's own bands
                                        and simulate hard cases (see signal_augmentations; not with weak_augmentations)
+    :param exclude_images: Image names (without extension) to leave out of the training and validation sets
     :return: Training dataloader, Validation dataloader, number of training images, number of validation images
     """
     if smart_batching and not padding:
         raise RuntimeError('smart_batching pads the images of each batch to the same size, so it needs padding = true.')
 
+    if exclude_images:
+        unknown = set(exclude_images) - {image_stem(path) for path in find_images(dir_train_img) + find_images(dir_val_img)}
+        if unknown:
+            raise RuntimeError(f'exclude_images lists {sorted(unknown)}, which are not in the image folders '
+                               f'(give the names without their extensions).')
+
     train_image_names = val_image_names = None  # all images in the folders
     if split_training_dataset:
         if dir_val_img:
             raise RuntimeError('Did not expect to have a validation set directory when splitting training set.')
-        train_image_names, val_image_names = split_images(dir_train_img, val_percent)
+        train_image_names, val_image_names = split_images(dir_train_img, val_percent, exclude_images=exclude_images)
         dir_val_img, dir_val_mask = dir_train_img, dir_train_mask
+    elif exclude_images:
+        train_image_names, val_image_names = (find_images(folders, exclude_images) for folders in (dir_train_img, dir_val_img))
 
     augmentations = None
     if signal_aware_augmentations and (weak_augmentations or not apply_augmentations or n_channels != 1):

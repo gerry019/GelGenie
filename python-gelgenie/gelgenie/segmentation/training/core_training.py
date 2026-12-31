@@ -15,6 +15,9 @@ An experiment folder (<base_dir>/<experiment_name>/) holds:
 Besides the losses and Dice scores, each validation logs the bands and wells found (metrics/object_metrics.py) and the
 Dice on darkened copies of the validation gels (darkened_validation).  Neither affects training or the 'best' epoch.
 
+Gels with a B_ mask only have band labels.  With ignore_unlabelled_wells = true, wells predicted in them are not penalised in
+the losses, and they do not count towards the validation scores that involve wells.
+
 Training stages: the first run is stage 0.  Starting from a checkpoint with fine_tune = true begins a new stage
 (1, 2, ...); a plain resume (fine_tune = false) continues the checkpoint's stage.  Every logged epoch records its
 stage, and 'best' picks the best epoch of the latest fine-tuning round ('best_all_stages' looks across all of them).
@@ -44,11 +47,11 @@ from ..helper_functions.general_functions import create_dir_if_empty, create_sum
 from ..helper_functions.training_logs import (MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE, class_dice_name,
                                               current_metric_name, darkened_dice_name, load_training_logs)
 from ..evaluation.predict import unpad_slices
-from ..helper_functions.segments import IGNORE_LABEL, SHARED_LABELS, complete_model_config, to_shared_labels
+from ..helper_functions.segments import IGNORE_LABEL, SHARED_LABELS, complete_model_config, scored_segments, to_shared_labels
 from ..metrics.object_metrics import count_found_objects, find_labelled_objects, percentage
 from ..metrics.validation_dice import as_one_hot, validation_dice_scores
 from ..plotting.training_figures import plot_stats, visualise_segmentation
-from .losses import dice_loss, unet_weight_map
+from .losses import dice_loss, merge_wells_into_background, unet_weight_map
 from ..networks import model_configure
 
 wandb_available = importlib.util.find_spec('wandb') is not None
@@ -174,6 +177,9 @@ class TrainingHandler:
                                   for factor in training_parameters['darkened_validation']} if self.val_loader else {}
         self._labelled_objects = {}  # bands and wells of each validation gel, filled in by the first validation
 
+        # whether gels with band-only (B_) masks need special treatment
+        self.ignore_unlabelled_wells = training_parameters['ignore_unlabelled_wells'] and 'well' in self.segments
+
         # 7. Loss functions.  Comes after the data, since class weights are computed from the training masks.
         self._set_up_losses(training_parameters)
 
@@ -273,6 +279,7 @@ class TrainingHandler:
                            ['Validation set images', str(self.val_image_count)],
                            ['Augmentations', str(data_parameters['apply_augmentations'])],
                            ['Signal-aware augmentations', str(data_parameters['signal_aware_augmentations'])],
+                           ['Ignore unlabelled wells', str(self.ignore_unlabelled_wells)],
                            ['Checkpoints', str(self.checkpoint_saving)],
                            ['Optimizer', training_parameters['optimizer_type']],
                            ['Scheduler', training_parameters['scheduler_type']],
@@ -385,11 +392,15 @@ class TrainingHandler:
 
     # ------------------------------------------------------------------ one epoch
 
-    def loss_calculation(self, masks_pred, true_masks, epoch_metrics):
+    def loss_calculation(self, masks_pred, true_masks, epoch_metrics, band_only=None):
         """
         Computes the training loss (a weighted sum of the configured loss components) and adds each component to
         epoch_metrics.  Values are added as tensors, which stay on the device until the end of the epoch.
+        :param band_only: Which gels of the batch have no well labels, boolean [N] (None: all wells are labelled)
         """
+        if self.ignore_unlabelled_wells and band_only is not None:
+            masks_pred = merge_wells_into_background(masks_pred, band_only.to(masks_pred.device),
+                                                     self.segments.index('well') + 1)
         full_losses = []
         counted = true_masks != IGNORE_LABEL
         class_masks = true_masks * counted  # ignored pixels need a valid class, but do not count
@@ -426,11 +437,6 @@ class TrainingHandler:
         masks = batch['mask'].to(device=self.device.torch_device, dtype=torch.long)
         return images, masks
 
-    @staticmethod
-    def _epoch_averages(epoch_metrics, batch_count):
-        """Turns the summed per-batch tensors into plain numbers (the only point where values leave the device)."""
-        return {key: float(val) / batch_count for key, val in epoch_metrics.items()}
-
     def train_epoch(self, epoch):
         """
         Runs one training epoch.
@@ -442,10 +448,10 @@ class TrainingHandler:
         for batch in tqdm(self.train_loader, desc=f'Epoch {epoch}/{self.max_epochs} training', unit='batch'):
             images, true_masks = self._to_device(batch)
             with self.device.autocast():
-                loss = self.loss_calculation(self.net(images), true_masks, epoch_metrics)
+                loss = self.loss_calculation(self.net(images), true_masks, epoch_metrics, batch['band_only'])
             self.device.backward_and_step(loss, self.optimizer)
 
-        averages = self._epoch_averages(epoch_metrics, len(self.train_loader))
+        averages = {name: float(total) / len(self.train_loader) for name, total in epoch_metrics.items()}
         averages['Learning Rate'] = self.optimizer.param_groups[0]['lr']
         return averages
 
@@ -456,7 +462,7 @@ class TrainingHandler:
         :param epoch: Current epoch number (for display and sample file names)
         :return: Validation loss and scores of the epoch, and the first sample if there is one (for wandb)
         """
-        epoch_metrics, object_counts = defaultdict(float), []
+        epoch_scores, object_counts = defaultdict(list), []  # the scores stay on the device until the end of the epoch
         save_samples = self.sample_frequency > 0 and (epoch % self.sample_frequency == 0 or epoch == self.max_epochs)
         seg_sample_package = {}
         self.net.eval()
@@ -467,18 +473,22 @@ class TrainingHandler:
                 masks_pred = self.net(images)
                 self.device.sync()
 
-                epoch_metrics['Validation Loss'] += self.loss_calculation(masks_pred, true_masks, defaultdict(float))
+                epoch_scores['Validation Loss'].append(
+                    self.loss_calculation(masks_pred, true_masks, defaultdict(float), batch['band_only']))
+                scored = scored_segments(self.segments, self.ignore_unlabelled_wells and bool(batch['band_only'][0]))
                 scores = validation_dice_scores(masks_pred, true_masks, self.segments)
+                if scored != self.segments:  # keep the band score only
+                    scores = {class_dice_name(name): scores[class_dice_name(name)] for name in scored}
                 for name, value in scores.items():
-                    epoch_metrics[name] += value
+                    epoch_scores[name].append(value)
 
-                object_counts += self._count_objects(masks_pred, batch, b_index)
+                object_counts += self._count_objects(masks_pred, batch, b_index, scored)
                 for factor, dataset in self.darkened_val_sets.items():
                     dark_image = dataset[b_index]['image'][None].to(self.device.torch_device, dtype=torch.float32)
                     dark_scores = validation_dice_scores(self.net(dark_image), true_masks, self.segments)
                     self.device.sync()
-                    for name in self.segments:
-                        epoch_metrics[darkened_dice_name(name, factor)] += dark_scores[class_dice_name(name)]
+                    for name in scored:
+                        epoch_scores[darkened_dice_name(name, factor)].append(dark_scores[class_dice_name(name)])
 
                 if save_samples and b_index < 3:  # example outputs
                     sample = self._save_validation_sample(images, masks_pred, true_masks, scores, epoch,
@@ -486,23 +496,32 @@ class TrainingHandler:
                     if b_index == 0:
                         seg_sample_package = sample
 
-        averages = self._epoch_averages(epoch_metrics, len(self.val_loader))
+        # every score gets a column in the log, even if no gel has well labels (NaN)
+        names = [class_dice_name(name) for name in self.segments] + [MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE] + \
+                [darkened_dice_name(name, factor) for factor in self.darkened_val_sets for name in self.segments]
+        averages = dict.fromkeys(names, float('nan'))
+        averages.update({name: float(sum(values)) / len(values) for name, values in epoch_scores.items()})
+        # the mean of the class averages (without NaN), since the classes may be scored on different numbers of gels
+        averages[MEAN_BAND_WELL_DICE] = float(pd.Series([averages[class_dice_name(name)] for name in self.segments]).mean())
         return {**averages, **self._object_scores(object_counts)}, seg_sample_package
 
-    def _count_objects(self, masks_pred, batch, index):
-        """Counts the bands and wells found in one validation gel (validation uses one gel per batch, in a fixed order)."""
+    def _count_objects(self, masks_pred, batch, index, scored):
+        """
+        Counts the bands and wells (those in scored) found in one validation gel (validation uses one gel per batch, in a
+        fixed order).
+        """
         dataset, crop = self.val_loader.dataset, unpad_slices(batch)
         if index not in self._labelled_objects:
             truth = to_shared_labels(batch['mask'][0].numpy()[crop], self.segments)
             self._labelled_objects[index] = find_labelled_objects(truth, dataset.raw_grey(dataset.image_names[index]))
         predicted = masks_pred[0].argmax(dim=0).cpu().numpy()[crop]
-        return count_found_objects(to_shared_labels(predicted, self.segments), self._labelled_objects[index], self.segments)
+        return count_found_objects(to_shared_labels(predicted, self.segments), self._labelled_objects[index], scored)
 
     def _object_scores(self, object_counts):
         """Log entries for the bands and wells found, over all validation gels together (% found, number of false ones)."""
-        scores = {}
-        for name in self.segments:
-            totals = pd.DataFrame([row for row in object_counts if row['class'] == name]).sum(numeric_only=True)
+        scores, counts = {}, ['labelled', 'found', 'faint', 'faint_found', 'false']
+        for name in self.segments:  # all totals are 0 if no gel has labels of the class
+            totals = pd.DataFrame([row for row in object_counts if row['class'] == name], columns=counts).sum()
             title = f'{name.capitalize()}s'
             scores[f'{title} Found (%)'] = percentage(totals['found'], totals['labelled'])
             if name == 'band':

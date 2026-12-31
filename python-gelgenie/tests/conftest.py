@@ -58,7 +58,8 @@ def image_from_mask(mask, dtype=np.uint8, noise=0.0, seed=0):
 def make_gel_set(tmp_path):
     """Factory writing a folder of synthetic gel images and matching masks. Returns (image_dir, mask_dir, names)."""
 
-    def _make(name='set', n=2, num_classes=3, shapes=None, dtype=np.uint8, wells=True, noise=0.0):
+    def _make(name='set', n=2, num_classes=3, shapes=None, dtype=np.uint8, wells=True, noise=0.0, band_only=0):
+        # the first band_only gels have visible wells, but masks with only their bands (B_<name>)
         image_dir, mask_dir = tmp_path / name / 'images', tmp_path / name / 'masks'
         image_dir.mkdir(parents=True)
         mask_dir.mkdir(parents=True)
@@ -68,7 +69,10 @@ def make_gel_set(tmp_path):
             mask = synthetic_mask(shape, num_classes, wells)
             gel_name = f'{name}_gel_{i}'
             tifffile.imwrite(image_dir / f'{gel_name}.tif', image_from_mask(mask, dtype, noise, seed=i))
-            tifffile.imwrite(mask_dir / f'{gel_name}.tif', mask)
+            if i < band_only:
+                tifffile.imwrite(mask_dir / f'B_{gel_name}.tif', synthetic_mask(shape, num_classes, wells=False))
+            else:
+                tifffile.imwrite(mask_dir / f'{gel_name}.tif', mask)
             names.append(gel_name)
         return image_dir, mask_dir, names
 

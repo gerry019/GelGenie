@@ -10,7 +10,7 @@ import toml
 import torch
 import torch.nn.functional as F
 
-from conftest import synthetic_mask
+from conftest import ThresholdModel, synthetic_mask
 from gelgenie.segmentation.evaluation.predict import unpad_slices
 from gelgenie.segmentation.helper_functions.segments import IGNORE_LABEL
 from gelgenie.segmentation.training.devices import TrainingDevice
@@ -303,3 +303,49 @@ def test_mps_memory_is_only_released_for_a_new_batch_shape_when_much_is_in_use(m
     in_use[0] = 10
     device.free_unused_memory((2, 1, 32, 32))
     assert len(released) == 1
+
+
+@pytest.mark.parametrize('loss', ['dice', 'crossentropy', 'unet_weighted_crossentropy'])
+def test_wells_are_not_penalised_in_band_only_gels(make_gel_set, tmp_path, loss):
+    from collections import defaultdict
+    image_dir, mask_dir, _ = make_gel_set(n=1)
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path, loss=[loss], loss_component_weighting=[1],
+                           class_loss_weighting=True)  # without it, the U-Net weights leave out the bands themselves
+    full = torch.from_numpy(synthetic_mask().astype(np.int64))[None]
+    bands = full * (full == 1)  # the same gel, without its well labels
+    with_wells, without_wells, no_bands = (F.one_hot(labels, 3).permute(0, 3, 1, 2).float() * 20  # confident predictions
+                                           for labels in (full, bands, full * (full == 2)))
+
+    def value(logits, masks, band_only):
+        return trainer.loss_calculation(logits, masks, defaultdict(float), torch.tensor([band_only])).item()
+
+    assert value(with_wells, bands, True) == pytest.approx(0, abs=1e-4)
+    assert value(without_wells, bands, True) == pytest.approx(0, abs=1e-4)
+    assert value(no_bands, bands, True) > 0.1  # bands still count
+    assert value(with_wells, bands, False) > 0.1
+    logits = torch.rand(1, 3, *full.shape[1:])
+    assert value(logits, full, False) == trainer.loss_calculation(logits, full, defaultdict(float)).item()
+
+    logits.requires_grad_()
+    trainer.loss_calculation(logits, bands, defaultdict(float), torch.tensor([True])).backward()
+    assert torch.isfinite(logits.grad).all()
+    trainer.ignore_unlabelled_wells = False
+    assert value(with_wells, bands, True) > 0.1
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize('ignore', [True, False])
+@pytest.mark.parametrize('band_only', [1, 2])
+def test_band_only_gels_do_not_count_in_well_scores(make_gel_set, tmp_path, ignore, band_only):
+    image_dir, mask_dir, _ = make_gel_set(n=2, band_only=band_only)
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', ignore_unlabelled_wells=ignore, sample_frequency=0,
+                           darkened_validation=[])
+    trainer.full_training()  # the whole loop runs, also without any well labels
+    trainer.net = ThresholdModel(3)  # finds every band and well
+    scores, _ = trainer.eval_epoch(1)
+    assert scores['Band Dice Score'] == pytest.approx(1)
+    if ignore:
+        assert scores['Mean Band-Well Dice Score'] == pytest.approx(1) and scores['False Wells'] == 0
+        assert scores['Well Dice Score'] == pytest.approx(1 if band_only == 1 else float('nan'), nan_ok=True)
+    else:
+        assert scores['Well Dice Score'] == pytest.approx(1 - band_only / 2, abs=1e-6) and scores['False Wells'] == 3 * band_only

@@ -15,7 +15,7 @@ from gelgenie.segmentation.data_handling import (get_nondestructive_training_aug
                                                  split_images, _make_loader)
 from gelgenie.segmentation.data_handling.dataloaders import ImageDataset, ImageMaskDataset
 from gelgenie.segmentation.data_handling.smart_batching import SimilarSizeBatchSampler
-from gelgenie.segmentation.helper_functions.general_functions import extract_image_names_from_folder
+from gelgenie.segmentation.helper_functions.general_functions import extract_image_names_from_folder, image_stem
 from gelgenie.segmentation.helper_functions.segments import IGNORE_LABEL
 
 
@@ -319,6 +319,7 @@ def test_workers_and_epochs_draw_different_augmentations(make_gel_set):
     image_dir, mask_dir, names = make_gel_set(n=1)
     dataset = ImageMaskDataset(str(image_dir), str(mask_dir), 1, augmentations=get_training_augmentation(), padding=True)
     dataset.image_names, dataset.mask_names = dataset.image_names * 12, dataset.mask_names * 12  # one gel, repeated
+    dataset.band_only *= 12
     loader = _make_loader(dataset, batch_size=1, num_workers=2, shuffle=False)
     first, second = ([batch['image'].numpy().tobytes() for batch in loader] for _ in range(2))
     assert first[::2] != first[1::2]  # the two workers take turns
@@ -366,3 +367,39 @@ def test_smart_batching_without_padding_raises(make_gel_set):
     image_dir, mask_dir, _ = make_gel_set()
     with pytest.raises(RuntimeError, match='needs padding'):
         loaders(str(image_dir), str(mask_dir), smart_batching=True, padding=False)
+
+
+def test_mask_priority_and_band_only_gels(make_gel_set):
+    """BW_ masks come before B_ masks, and B_ masks before masks with the plain image name."""
+    image_dir, mask_dir, names = make_gel_set(n=3, wells=False)
+    for name, prefixes in zip(names, (('BW_', 'B_'), ('B_',), ())):
+        for prefix in prefixes:
+            tifffile.imwrite(mask_dir / f'{prefix}{name}.tif', synthetic_mask(wells=prefix == 'BW_'))
+    dataset = ImageMaskDataset(str(image_dir), str(mask_dir), 1)
+    assert [m.split('/')[-1] for m in dataset.mask_names] == [f'BW_{names[0]}.tif', f'B_{names[1]}.tif', f'{names[2]}.tif']
+    assert [dataset[i]['band_only'] for i in range(3)] == [False, True, False]
+    for smart_batching in (False, True):
+        train_loader = loaders(str(image_dir), str(mask_dir), batch_size=3, smart_batching=smart_batching)[0]
+        batch = next(iter(train_loader))
+        assert dict(zip(batch['image_name'], batch['band_only'].tolist())) == dict(zip(names, (False, True, False)))
+
+
+def test_band_only_mask_with_wells_is_rejected(make_gel_set):
+    image_dir, mask_dir, names = make_gel_set(n=1)
+    (mask_dir / f'{names[0]}.tif').rename(mask_dir / f'B_{names[0]}.tif')
+    with pytest.raises(RuntimeError, match='should start with BW_'):
+        ImageMaskDataset(str(image_dir), str(mask_dir), 1)
+
+
+def test_excluded_images_are_left_out(make_gel_set):
+    (train_img, train_mask, train), (val_img, val_mask, val) = (make_gel_set(name=name, n=4) for name in ('train', 'val'))
+    folders = dict(dir_val_img=[str(val_img)], dir_val_mask=[str(val_mask)])
+
+    def used(**settings):
+        return [[image_stem(p) for p in loader.dataset.image_names]
+                for loader in loaders([str(train_img)], [str(train_mask)], **settings)[:2]]
+
+    assert used(**folders, exclude_images=[train[1], val[0]]) == [[train[0], *train[2:]], val[1:]]
+    assert sorted(sum(used(split_training_dataset=True, val_percent=30, exclude_images=[train[1]]), [])) == [train[0], *train[2:]]
+    with pytest.raises(RuntimeError, match='not in the image folders'):
+        used(**folders, exclude_images=['gel_that_does_not_exist'])

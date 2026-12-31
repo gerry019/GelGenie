@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """
-Training losses: the soft Dice loss and the U-Net pixel weight map (for weighted cross-entropy).
+Training losses: the soft Dice loss, the U-Net pixel weight map (for weighted cross-entropy) and the handling of gels
+whose wells are not labelled.
 """
 
 from scipy import ndimage as ndi
 import numpy as np
+import torch
 from scipy.ndimage import distance_transform_edt
 
 from gelgenie.segmentation.metrics.validation_dice import EPSILON
@@ -41,6 +43,23 @@ def unet_weight_map(mask, wc=None, w0=10, sigma=5):
             class_weights[mask == ind] = v
         w = w + class_weights
     return w
+
+
+def merge_wells_into_background(logits, band_only, well_channel):
+    """
+    Prepares the network output of gels whose wells are not labelled for the losses.  Their background label means
+    'background or well', so the probabilities of the two are added up and the well channel is left empty.  The model is
+    then free to predict wells there, but still learns to tell bands from everything else.
+    :param logits: Network output, [N, C, H, W]
+    :param band_only: Which gels of the batch have no well labels, boolean [N]
+    :param well_channel: (int) Output channel of the wells
+    :return: Logits of the same shape; the other gels keep theirs
+    """
+    logits = logits.float()
+    merged = logits.clone()
+    merged[:, 0] = torch.logaddexp(logits[:, 0], logits[:, well_channel])
+    merged[:, well_channel] = -1e4  # a probability of 0
+    return torch.where(band_only[:, None, None, None], merged, logits)
 
 
 def dice_loss(probabilities, true_one_hot, counted=None):

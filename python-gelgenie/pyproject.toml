@@ -86,7 +86,7 @@ namespaces = true
 [tool.setuptools.package-data]
 "gelgenie.segmentation.training.config_files.defaults" = ["*.toml"]
 "gelgenie.segmentation.training.config_files.specific_models.nat_comms_2025_configs" = ["*.toml"]
-"gelgenie.segmentation.training.config_files.specific_models.three_class_2027" = ["*.toml"]
+"gelgenie.segmentation.training.config_files.specific_models.three_class_2027" = ["*.toml", "*/*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

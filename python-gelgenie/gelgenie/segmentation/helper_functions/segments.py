@@ -72,6 +72,11 @@ def complete_model_config(model_config):
     return config
 
 
+def scored_segments(segments, band_only):
+    """The classes that a model can be scored on in a gel: not wells, if the gel only has band labels (a B_ mask)."""
+    return [name for name in segments if name != 'well' or not band_only]
+
+
 def to_model_labels(mask, segments):
     """
     Converts a mask from the shared labels (0 background, 1 band, 2 well) to a model's labels (0 background, then

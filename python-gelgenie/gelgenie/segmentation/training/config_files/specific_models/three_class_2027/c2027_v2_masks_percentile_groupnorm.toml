@@ -1,0 +1,70 @@
+# First model on the gelgenie_2027 dataset, with the corrected v2 masks: 377 training and 46 validation gels.
+# The network and preprocessing are those of early_attempts_with_old_masks/c2027_percentile_groupnorm.toml (percentile
+# normalisation and GroupNorm), without signal-aware augmentations or input transforms.
+# About half of the gels only have band labels (B_ masks): wells predicted in them are not penalised.
+# To use other masks of the same gels, change the folders in dir_train_mask and dir_val_mask (e.g. masks_v2 to masks).
+# The other labs are the test set.  oncimmune is left out: it has no v2 masks.
+# Run with: gelseg_train --parameter_config <this file>
+# To train for longer, resume with load_checkpoint = 300 and a higher epochs (a multiple of 100).
+
+experiment_name = "c2027_v2_masks_percentile_groupnorm"
+base_dir = "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/models"
+
+[processing]
+base_hardware = "MA_mac"   # Label for where training runs, saved with the run config
+device = "MPS"
+
+[data]
+n_channels = 1
+batch_size = 2
+num_workers = 1
+val_percent = 10     # not used: the validation folders are given below
+dir_train_img = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/dunn_lab/images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/shih_lab/images"]
+dir_train_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/dunn_lab/masks_v2",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/shih_lab/masks_v2"]
+dir_val_img = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/dunn_lab/val_images",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/shih_lab/val_images"]
+dir_val_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/dunn_lab/val_masks_v2",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/shih_lab/val_masks_v2"]
+exclude_images = ["M_287"]     # 3685 x 2753 pixels: its batch would need 37 GB of memory
+split_training_dataset = false
+apply_augmentations = true
+padding = true
+individual_padding = false
+smart_batching = true
+weak_augmentations = false
+signal_aware_augmentations = false
+minmax_norm = false
+percentile_norm = true     # stretch the 0.1-99.9% percentile range of each image to 0-1
+
+[model]
+model_name = "smp_unet"
+classes = 3     # background, band, well
+in_channels = 1
+encoder_name = "resnet18"
+norm = "group"     # GroupNorm instead of BatchNorm
+input_transforms = []     # the image itself
+
+[training]
+loss = ["dice", "crossentropy"]
+loss_component_weighting = [1, 1]
+class_loss_weighting = false
+ignore_unlabelled_wells = true     # false: wells in gels with B_ masks count as background
+class_loss_weight_damper = [1.0, 1.0, 1.0]
+lr = 1e-4
+epochs = 300
+grad_scaler = true     # as in C2026, but has no effect on MPS, which trains in float32
+load_checkpoint = false     # new run, from random weights
+optimizer_type = "adam"
+scheduler_type = "CosineAnnealingWarmRestarts"
+save_checkpoint = true
+checkpoint_frequency = 1
+model_cleanup_frequency = 5
+model_cleanup_metric = "Mean Band-Well Dice Score"   # called "Dice Score" in the C2026 config
+wandb_track = true
+wandb_entity = "gertrude-university-of-malta"
+wandb_project = "digital-discovery-paper"
+
+[training.scheduler_specs]
+restart_period = 100

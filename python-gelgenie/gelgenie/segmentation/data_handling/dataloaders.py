@@ -20,14 +20,19 @@ def _as_list(folders):
     return list(folders) if isinstance(folders, (list, tuple)) else [folders]
 
 
-def find_images(images_dir):
-    """Paths of all images in a folder or list of folders, in natural sort order within each folder."""
-    return [path for folder in _as_list(images_dir) for path in extract_image_names_from_folder(folder)]
+def find_images(images_dir, exclude_images=()):
+    """
+    Paths of all images in a folder or list of folders, in natural sort order within each folder.
+    :param exclude_images: Image names (without extension) to leave out
+    """
+    return [path for folder in _as_list(images_dir) for path in extract_image_names_from_folder(folder)
+            if image_stem(path) not in exclude_images]
 
 
 def find_masks(images_dir, masks_dir, image_names, warn_unused=False):
     """
-    Finds the mask of each image: the file with the same name (the extension may differ) in the matching mask folder.
+    Finds the mask of each image in the matching mask folder.  The mask of gel.tif is, in order of priority, BW_gel (bands
+    and wells labelled), B_gel (only bands labelled, see is_band_only) or gel (the extensions may differ).
     :param images_dir: Image folder, or a list of folders
     :param masks_dir: Mask folder, or a list of folders in the same order as images_dir
     :param image_names: Paths of the images
@@ -47,15 +52,23 @@ def find_masks(images_dir, masks_dir, image_names, warn_unused=False):
         index = 0 if len(masks) == 1 else folder_index.get(os.path.dirname(os.path.abspath(image)))
         if index is None:
             raise RuntimeError(f'{image} is not in any of the image folders {image_folders}.')
-        if image_stem(image) not in masks[index]:
+        candidates = [prefix + image_stem(image) for prefix in ('BW_', 'B_', '')]
+        mask = next((masks[index][name] for name in candidates if name in masks[index]), None)
+        if mask is None:
             raise RuntimeError(f'Could not find the mask of {image} in {mask_folders[index]} '
                                f'(image and mask folders must be listed in the same order).')
-        mask_names.append(masks[index][image_stem(image)])
+        mask_names.append(mask)
 
     unused = sum(len(m) for m in masks) - len(set(mask_names))
     if unused and warn_unused:
-        rprint(f'[bold yellow]{unused} mask(s) in {masks_dir} have no matching image.[/bold yellow]')
+        rprint(f'[bold yellow]{unused} mask(s) in {masks_dir} are not used: they have no matching image, or '
+               f'their image has another mask with a higher priority.[/bold yellow]')
     return mask_names
+
+
+def is_band_only(image, mask):
+    """Whether a mask only has band labels (B_<image name>), so that wells may be visible in the gel but are not labelled."""
+    return image_stem(mask) == 'B_' + image_stem(image)
 
 
 def padded_length(length):
@@ -217,10 +230,11 @@ class ImageMaskDataset(ImageDataset):
                  individual_padding=False, image_names=None, minmax_norm=False, percentile_norm=False,
                  num_classes: int = None, invert_images=False, segments=None):
         """
-        Dataset of images with ground-truth masks.  Masks have the same file name as their image (see find_masks).
+        Dataset of images with ground-truth masks.  Masks are paired with their images by file name (see find_masks).
 
         Masks on disk use the shared labels (0 background, 1 band, 2 well).  They are returned in the labels of the
         model given by segments: e.g. for segments = ['well'], wells become 1 and bands become background.
+        The 'band_only' entry of a sample tells whether its wells are unlabelled (see is_band_only).
         :param masks_dir: Path of mask directory, or a list of directories in the same order as images_dir
         :param num_classes: Number of model output channels (default 3; checked against segments if both are given)
         :param segments: What the model segments, e.g. ['band', 'well'] (see helper_functions.segments)
@@ -234,11 +248,14 @@ class ImageMaskDataset(ImageDataset):
         all_images = image_names is None
         image_names = find_images(images_dir) if all_images else list(image_names)
         self.mask_names = find_masks(images_dir, masks_dir, image_names, warn_unused=all_images)
+        self.band_only = list(map(is_band_only, image_names, self.mask_names))
         self.sizes, label_counts = self._scan_masks()
         super().__init__(images_dir, n_channels=n_channels, padding=padding, individual_padding=individual_padding,
                          image_names=image_names, augmentations=augmentations, minmax_norm=minmax_norm,
                          percentile_norm=percentile_norm, invert_images=invert_images)
         self.class_weighting = self._class_weights(label_counts)
+        if any(self.band_only):
+            rprint(f'[bold blue]{sum(self.band_only)} of them only have band labels (B_ masks).[/bold blue]')
 
     def largest_side(self):
         return max(max(size) for size in self.sizes)  # masks have the size of their images
@@ -246,8 +263,10 @@ class ImageMaskDataset(ImageDataset):
     def _scan_masks(self):
         """Checks every mask; returns their (height, width) and the number of pixels per shared label over all masks."""
         sizes, counts = [], np.zeros(len(SHARED_LABELS), dtype=np.int64)
-        for file in self.mask_names:
+        for file, band_only in zip(self.mask_names, self.band_only):
             mask = self.read_mask(file)
+            if band_only and (mask == SHARED_LABELS['well']).any():
+                raise RuntimeError(f'{file} has well labels, so its name should start with BW_ instead of B_.')
             sizes.append(mask.shape)
             counts += np.bincount(mask.ravel(), minlength=len(SHARED_LABELS))
         return sizes, counts
@@ -290,4 +309,4 @@ class ImageMaskDataset(ImageDataset):
         if image.shape[:2] != mask.shape:
             raise RuntimeError(f'Image and mask should be the same size, but {img_file} is {image.shape[:2]} '
                                f'and its mask is {mask.shape}.')
-        return self._make_sample(img_file, image, mask)
+        return {**self._make_sample(img_file, image, mask), 'band_only': self.band_only[idx]}

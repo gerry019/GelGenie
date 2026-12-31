@@ -13,6 +13,7 @@ val_percent = 10 # % of the data that is used as validation (0-100)
 dir_train_mask = 'UNDEFINED'
 dir_train_img = 'UNDEFINED'
 # dir_val_img and dir_val_mask have no default: give them unless split_training_dataset is on ([] = no validation set)
+exclude_images = []  # Names (without extension) of images to leave out of the training and validation sets
 split_training_dataset = false  # Take val_percent % of the training images as the validation set
 apply_augmentations = false
 padding = true
@@ -36,6 +37,8 @@ input_transforms = []   # Views of the image the network sees, e.g. ['linear', '
 loss = ['dice', 'crossentropy']
 loss_component_weighting = [1, 1]
 class_loss_weighting = false
+ignore_unlabelled_wells = true  # Do not penalise wells predicted in gels with band-only masks (B_<image name>), and leave these
+                                # gels out of the validation scores of wells (false: their wells count as background)
 # class_loss_weight_damper: one multiplier per class for the class weights; defaults to 1.0 for every class
 lr = 1e-5       # learning rate
 epochs = 10     # Number of epochs to run

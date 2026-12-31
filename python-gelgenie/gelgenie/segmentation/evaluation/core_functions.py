@@ -45,7 +45,7 @@ from gelgenie.segmentation.evaluation.tables import (benchmark_markdown, compari
                                                     summarise_objects, write_extra_tables, write_group_tables)
 from gelgenie.segmentation.evaluation.test_sets import select_gel_sets
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
-from gelgenie.segmentation.helper_functions.segments import KNOWN_SEGMENTS, to_model_labels, to_shared_labels
+from gelgenie.segmentation.helper_functions.segments import KNOWN_SEGMENTS, scored_segments, to_model_labels, to_shared_labels
 from gelgenie.segmentation.metrics.object_metrics import count_found_objects, find_labelled_objects
 from gelgenie.segmentation.metrics.segmentation_metrics import GROUPS, score_image
 from gelgenie.segmentation.plotting.evaluation_figures import (class_colours, display_stretch, save_comparison_figure,
@@ -108,11 +108,11 @@ def _panel_title(method, scores):
     return f'{method.label} (Dice: {", ".join(parts)})' if parts else method.label
 
 
-def _darkened_scores(method, dataset, index, gt, factor, device, tta):
-    """Band and well Dice of a model on a darkened copy of a gel."""
+def _darkened_scores(method, dataset, index, gt, factor, device, tta, scored):
+    """Dice of the scored classes (bands and wells) of a model on a darkened copy of a gel."""
     prediction = predict(method, dataset.darkened(factor)[index], None, device, tta)
-    scores = score_image(prediction.labels, gt, method.segments, hausdorff=False)
-    return {f'{name}_dice': scores[name]['dice'] for name in method.segments}
+    scores = score_image(prediction.labels, gt, scored, hausdorff=False)
+    return {f'{name}_dice': scores[name]['dice'] for name in scored}
 
 
 def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_norm, device, colours, figures,
@@ -161,7 +161,8 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
                 if not score:
                     panels.append((method.label, prediction.labels, None))
                     continue
-                scores = score_image(prediction.labels, gt, method.segments, prediction.confidence, hausdorff,
+                scored = scored_segments(method.segments, sample['band_only'])
+                scores = score_image(prediction.labels, gt, scored, prediction.confidence, hausdorff,
                                      gt_boundaries)
                 base = {'method': method.label, 'dataset': gel_set.name, 'image': name, 'height': gt.shape[0],
                         'width': gt.shape[1], 'runtime_s': prediction.runtime_s}
@@ -169,12 +170,12 @@ def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_n
                     rows[group].append({**base, **values})
                 gel = {key: base[key] for key in ('method', 'dataset', 'image')}
                 rows['objects_found'] += [{**gel, **counts} for counts in
-                                          count_found_objects(prediction.labels, labelled, method.segments)]
+                                          count_found_objects(prediction.labels, labelled, scored)]
                 if darkening and method.is_model:  # other methods have no network to run again
-                    original = {f'{name}_dice': scores[name]['dice'] for name in method.segments}
+                    original = {f'{name}_dice': scores[name]['dice'] for name in scored}
                     rows['darkened'].append({**gel, 'darkened': 1, **original})
                     rows['darkened'] += [{**gel, 'darkened': factor, **_darkened_scores(method, datasets[settings], index, gt,
-                                                                                       factor, device, tta)}
+                                                                                       factor, device, tta, scored)}
                                          for factor in darkening]
                 if figures:
                     # the ground truth the method is scored against: classes it does not segment count as background
