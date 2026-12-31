@@ -42,6 +42,8 @@ ignore_unlabelled_wells = true  # Do not penalise wells predicted in gels with b
 # class_loss_weight_damper: one multiplier per class for the class weights; defaults to 1.0 for every class
 lr = 1e-5       # learning rate
 epochs = 10     # Number of epochs to run
+seed = false    # A whole number (our default choice is 8): runs with the same seed (and num_workers) start from the same weights, and see the images
+                # in the same order with the same augmentations.  false: different every time
 grad_scaler = false     # Use float16 mixed precision on CUDA GPUs (TPUs always use bfloat16)
 load_checkpoint = false    # Epoch number of a checkpoint in this experiment's checkpoints folder to start from (false: new run)
 fine_tune = false   # With load_checkpoint: start a new training stage (fine-tuning) instead of resuming the checkpoint's stage

@@ -21,11 +21,16 @@ the losses, and they do not count towards the validation scores that involve wel
 Training stages: the first run is stage 0.  Starting from a checkpoint with fine_tune = true begins a new stage
 (1, 2, ...); a plain resume (fine_tune = false) continues the checkpoint's stage.  Every logged epoch records its
 stage, and 'best' picks the best epoch of the latest fine-tuning round ('best_all_stages' looks across all of them).
+
+Seed: runs with the same seed and num_workers get the same starting weights, image order and augmentations, e.g. to compare
+two sets of masks.  GPUs may still round differently, so the results need not be identical.  A resumed run draws new
+random numbers, set by the seed and its checkpoint's epoch, so it does not repeat the image order of the first epochs.
 """
 
 import copy
 import importlib.util
 import os
+import random
 import uuid
 from collections import defaultdict
 from os.path import join
@@ -125,6 +130,9 @@ class TrainingHandler:
         self.device = select_device(processing_parameters['device'],
                                     mixed_precision=training_parameters['grad_scaler'])
 
+        self.seed = training_parameters['seed']  # a number, or False
+        session_seed = self._seed_session()  # before the network, whose starting weights are random
+
         # 3. Network, built on the chosen device.  Its structure and summary are written once, for new runs.
         self.net, model_structure, model_docstring = model_configure(device=self.device.torch_device,
                                                                      **model_parameters)
@@ -163,7 +171,7 @@ class TrainingHandler:
         #    configured above depends on validation scores.
         data_parameters['segments'] = self.segments  # masks are converted to the model's labels
         self.train_loader, self.val_loader, self.train_image_count, self.val_image_count = prep_train_val_dataloaders(
-            **data_parameters)
+            **data_parameters, seed=session_seed)
         if self.val_loader is None and type(self.scheduler).__name__ == 'ReduceLROnPlateau':
             raise RuntimeError('The ReduceLROnPlateau scheduler follows the validation Dice, so it needs a validation set.')
         if self.val_loader is None and self.model_cleanup_frequency > 0 and \
@@ -214,6 +222,19 @@ class TrainingHandler:
         self.example_output_folder = join(self.main_folder, 'segmentation_samples')
         self.logs_folder = join(self.main_folder, 'training_logs')
         create_dir_if_empty(self.main_folder, self.checkpoints_folder, self.example_output_folder, self.logs_folder)
+
+    def _seed_session(self):
+        """
+        Seeds Python, NumPy and PyTorch if the config has a seed.  Returns the seed of this session (None without one),
+        which also depends on the starting checkpoint: a resumed run would otherwise repeat the first epochs' image order.
+        """
+        if self.seed is False:  # 0 is a valid seed
+            return None
+        session_seed = int(np.random.SeedSequence([self.seed, int(self.start_checkpoint)]).generate_state(1)[0])
+        random.seed(session_seed)
+        np.random.seed(session_seed)
+        self.device.manual_seed(session_seed)
+        return session_seed
 
     def _set_up_losses(self, training_parameters):
         """
@@ -274,6 +295,7 @@ class TrainingHandler:
                            ['Starting epoch', self.current_epoch],
                            ['Epochs to run', self.max_epochs - self.current_epoch + 1],
                            ['Device', str(self.device)],
+                           ['Seed', 'none' if self.seed is False else str(self.seed)],
                            ['Learning rate', str(self.optimizer.param_groups[0]['lr'])],
                            ['Training set images', str(self.train_image_count)],
                            ['Validation set images', str(self.val_image_count)],

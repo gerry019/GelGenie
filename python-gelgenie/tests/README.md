@@ -19,7 +19,7 @@ That's all you normally need (about 30 s). The ONNX tests skip unless the `onnx`
 | `test_lane_analysis.py` | Finding lanes from wells or bands, split bands, filters, ladder sizes, and the command-line script with and without prompts |
 | `test_model_converter.py` | Converting a two-class checkpoint to three classes, and training from the result |
 | `test_evaluation.py` | Metrics and their empty-mask rules, which metric groups each model gets (band-only, well-only, band + well), `evaluate` / `segment` output layout (per-gel model outputs, off by default), the deprecated `segment_and_quantitate` / `segment_and_plot`, bands and wells found, darkened gels, benchmarks, classical baselines, map colours, test-time augmentation, test-set selection, run folders, the `quick_seg` CLI (incl. several models on a data root) |
-| `test_training.py` | Losses, one-epoch CPU runs, a well-only model, the extra validation scores and example figures, running without wandb, resuming and fine-tuning stages, device choice (MPS, a stand-in TPU) |
+| `test_training.py` | Losses, one-epoch CPU runs, a well-only model, the extra validation scores and example figures, running without wandb, resuming and fine-tuning stages, seeded runs, device choice (MPS, a stand-in TPU) |
 | `test_training_logs.py` | Reading old and new training logs, the `best` / `best_all_stages` / `best_from_<N>` epoch rules, validation Dice |
 | `test_real_model.py` | A real trained model on real labelled gels (skipped unless configured, see below) |
 

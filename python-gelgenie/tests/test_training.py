@@ -32,12 +32,13 @@ def test_dice_loss_hand_calculated_value():
     assert dice_loss(pred, true).item() == pytest.approx(1 - 11 / 15, abs=1e-5)
 
 
-def make_trainer(image_dir, mask_dir, num_classes, base_dir, device='cpu', segments=None, model=None, **training):
+def make_trainer(image_dir, mask_dir, num_classes, base_dir, device='cpu', segments=None, model=None, data=None,
+                 **training):
     from gelgenie.segmentation.training.core_training import TrainingHandler
     config = {'experiment_name': 'run', 'base_dir': str(base_dir),
               'processing': {'base_hardware': 'PC', 'device': device},
               'data': {'dir_train_img': str(image_dir), 'dir_train_mask': str(mask_dir),
-                       'dir_val_img': str(image_dir), 'dir_val_mask': str(mask_dir), 'num_workers': 0},
+                       'dir_val_img': str(image_dir), 'dir_val_mask': str(mask_dir), 'num_workers': 0, **(data or {})},
               'model': {'model_name': 'dummy', 'classes': num_classes, **(model or {})},
               'training': {'epochs': 1, 'wandb_track': False, **training}}
     if segments:
@@ -349,3 +350,63 @@ def test_band_only_gels_do_not_count_in_well_scores(make_gel_set, tmp_path, igno
         assert scores['Well Dice Score'] == pytest.approx(1 if band_only == 1 else float('nan'), nan_ok=True)
     else:
         assert scores['Well Dice Score'] == pytest.approx(1 - band_only / 2, abs=1e-6) and scores['False Wells'] == 3 * band_only
+
+
+# ---------------------------------------------------------------- seed
+
+def start_and_batches(trainer, epochs=2):
+    """The network's starting weights, and the image names and pixels of the training batches of a few epochs."""
+    weights = torch.cat([p.detach().flatten() for p in trainer.net.parameters()])
+    batches = []
+    for _ in range(epochs):
+        torch.rand(1)  # other code that draws random numbers should not change the batches
+        batches += [(batch['image_name'], batch['image']) for batch in trainer.train_loader]
+    return weights, [names for names, _ in batches], [image for _, image in batches]
+
+
+def same_images(first, second):
+    return all(a.shape == b.shape and torch.equal(a, b) for a, b in zip(first, second, strict=True))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize('data', [{'num_workers': 0}, {'num_workers': 0, 'signal_aware_augmentations': True},
+                                  {'num_workers': 2, 'smart_batching': True}], ids=str)
+def test_seed_fixes_the_weights_image_order_and_augmentations(make_gel_set, tmp_path, data):
+    image_dir, mask_dir, _ = make_gel_set(n=8)
+    data = {'batch_size': 2, 'apply_augmentations': True, **data}
+
+    def start(seed):
+        trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', model={'model_name': 'smp_unet'}, data=data, seed=seed)
+        return start_and_batches(trainer)
+
+    weights, names, images = start(0)  # 0 is a seed, not 'no seed'
+    torch.rand(5)
+    same_weights, same_names, repeated = start(0)
+    assert torch.equal(weights, same_weights) and names == same_names and same_images(images, repeated)
+    assert names[:4] != names[4:]  # each epoch has its own order
+    for seed in (1, False) if data['num_workers'] == 0 else ():  # starting workers is slow
+        other_weights, other_names, other_images = start(seed)
+        assert not torch.equal(weights, other_weights) and names != other_names and not same_images(images, other_images)
+
+
+@pytest.mark.slow
+def test_resumed_run_with_a_seed_does_not_repeat_the_first_epochs(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(n=8, num_classes=2)
+    first = make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs', seed=42)
+    _, first_names, _ = start_and_batches(first)
+    first.full_training()
+    resumed = [start_and_batches(make_trainer(image_dir, mask_dir, 2, tmp_path / 'runs', load_checkpoint=1, epochs=2, seed=42))
+               for _ in range(2)]
+    assert resumed[0][1] == resumed[1][1] != first_names
+    assert toml.load(tmp_path / 'runs' / 'run' / 'config.toml')['training']['seed'] == 42
+
+
+@pytest.mark.slow
+def test_runs_with_the_same_seed_train_alike(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(n=4)
+    runs = [make_trainer(image_dir, mask_dir, 3, tmp_path / name, data={'apply_augmentations': True}, seed=42)
+            for name in ('a', 'b')]
+    for run in runs:
+        run.full_training()
+    for a, b in zip(*(run.net.state_dict().values() for run in runs), strict=True):
+        assert torch.allclose(a, b)

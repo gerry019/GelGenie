@@ -67,6 +67,12 @@ class TrainingDevice:
         precision = {'xla': 'bfloat16', 'cuda': 'float16'}.get(self.kind) if self.mixed_precision else 'float32'
         return f'{self.torch_device} ({precision})'
 
+    def manual_seed(self, seed):
+        """Seeds PyTorch's random numbers on the CPU and on this device."""
+        torch.manual_seed(seed)  # includes CUDA and MPS
+        if self.kind == 'xla':
+            self.xla.core.xla_model.set_rng_state(seed)
+
     def autocast(self):
         """Context manager for the forward pass and loss: mixed precision where enabled, otherwise does nothing."""
         if self.kind == 'xla':

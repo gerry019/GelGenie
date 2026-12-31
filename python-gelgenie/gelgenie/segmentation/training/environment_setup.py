@@ -137,6 +137,10 @@ def environment_checks(params):
         raise RuntimeError(f'class_loss_weight_damper has {len(damper)} values, but the model has '
                            f'{params["model"]["classes"]} classes: give one value per class.')
 
+    seed = params['training']['seed']
+    if seed is not False and (isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 32):
+        raise RuntimeError(f'seed must be a whole number from 0 to 2^32 - 1, or false for a different run each time, got {seed}.')
+
     # the device is picked when training starts (devices.select_device), with a fallback if it is unavailable
 
     if params['data']['padding'] is False and int(params['data']['batch_size']) != 1:

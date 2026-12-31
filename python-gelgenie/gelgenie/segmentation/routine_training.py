@@ -26,6 +26,8 @@ import os
               help='[String] Which processor is used [CPU/GPU/MPS/TPU]; GPU uses CUDA, or Apple Silicon if no CUDA')
 # training params
 @click.option('--epochs', type=click.INT, default=None, help='[int] Number of epochs desired')
+@click.option('--seed', type=click.INT, default=None,
+              help='[int] Runs with the same seed start from the same weights and see the images in the same order')
 @click.option('--lr', type=click.FLOAT, default=None, help='[float] Learning Rate')
 @click.option('--save_checkpoint', type=click.BOOL, default=None, help='[Bool] Whether checkpoints are saved')
 @click.option('--checkpoint_frequency', type=click.INT, default=None, help='[int] How often checkpoints are saved')

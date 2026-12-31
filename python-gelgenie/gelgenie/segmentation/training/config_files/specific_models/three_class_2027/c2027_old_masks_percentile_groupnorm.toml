@@ -51,6 +51,7 @@ ignore_unlabelled_wells = true     # false: wells in gels with B_ masks count as
 class_loss_weight_damper = [1.0, 1.0, 1.0]
 lr = 1e-4
 epochs = 300
+seed = 8   # the same in c2027_v2_masks_percentile_groupnorm.toml, so both runs start alike and see the gels in the same order
 grad_scaler = true     # as in C2026, but has no effect on MPS, which trains in float32
 load_checkpoint = false     # new run, from random weights
 optimizer_type = "adam"

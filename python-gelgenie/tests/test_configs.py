@@ -141,6 +141,26 @@ def test_class_loss_weight_damper_of_the_wrong_length_raises():
         es.environment_checks(params)
 
 
+@pytest.mark.parametrize('seed', [False, 0, 42])
+def test_valid_seeds(seed):
+    es.environment_checks(es.apply_defaults(minimal_config(seed=seed)))
+
+
+@pytest.mark.parametrize('seed', [True, -1, 1.5, '42', 2 ** 32])
+def test_invalid_seed_raises(seed):
+    with pytest.raises(RuntimeError, match='seed'):
+        es.environment_checks(es.apply_defaults(minimal_config(seed=seed)))
+
+
+def test_mask_comparison_configs_only_differ_in_their_masks():
+    old, new = (toml.load(CONFIG_DIR / 'specific_models' / 'three_class_2027' / f'c2027_{masks}_masks_percentile_groupnorm.toml')
+                for masks in ('old', 'v2'))
+    assert old['training']['seed'] is not False
+    for config in (old, new):
+        del config['experiment_name'], config['data']['dir_train_mask'], config['data']['dir_val_mask']
+    assert old == new
+
+
 def test_segments_set_the_number_of_classes():
     params = es.apply_defaults({'experiment_name': 'x', 'base_dir': 'y',
                                 'data': {'dir_train_img': 'a', 'dir_train_mask': 'b'},

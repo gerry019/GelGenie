@@ -24,12 +24,18 @@ def _seed_augmentations(worker_id):
         augmentations.set_random_seed(torch.initial_seed() % 2 ** 32)  # differs per worker and per session
 
 
-def _make_loader(dataset, batch_size, num_workers, shuffle, smart_batching=False):
+def _make_loader(dataset, batch_size, num_workers, shuffle, smart_batching=False, seed=None):
+    generator = None  # PyTorch's global one
+    if seed is not None:  # a separate generator, so nothing else that draws random numbers can change the batches
+        generator = torch.Generator().manual_seed(seed)
+        if dataset.augmentations:  # used without workers; each worker gets its own seed, drawn from the generator
+            dataset.augmentations.set_random_seed(seed % 2 ** 32)
     if smart_batching:  # the sampler shuffles
-        batching = dict(batch_sampler=SimilarSizeBatchSampler(dataset.sizes, batch_size), collate_fn=pad_and_collate)
+        batching = dict(batch_sampler=SimilarSizeBatchSampler(dataset.sizes, batch_size, generator),
+                        collate_fn=pad_and_collate)
     else:
         batching = dict(batch_size=batch_size, shuffle=shuffle)
-    return DataLoader(dataset, **batching, num_workers=num_workers,
+    return DataLoader(dataset, **batching, num_workers=num_workers, generator=generator,
                       pin_memory=torch.cuda.is_available(),  # only speeds up transfers to CUDA GPUs
                       persistent_workers=num_workers > 0,  # starting workers takes seconds: do it once, not every epoch
                       worker_init_fn=_seed_augmentations)
@@ -59,7 +65,7 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
                                weak_augmentations, padding, individual_padding, minmax_norm, num_classes: int = None,
                                invert_images: bool = False, segments=None, smart_batching: bool = False,
                                percentile_norm: bool = False, signal_aware_augmentations: bool = False,
-                               exclude_images=()):
+                               exclude_images=(), seed: int = None):
     """
     Prepares a matched training and validation dataloader for training a segmentation model.
     :param dir_train_img: Path of directory of training set images, or a list of directories
@@ -88,6 +94,8 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
     :param signal_aware_augmentations: (Bool) With apply_augmentations, scale the intensity changes to each gel's own bands
                                        and simulate hard cases (see signal_augmentations; not with weak_augmentations)
     :param exclude_images: Image names (without extension) to leave out of the training and validation sets
+    :param seed: (int) Makes the order of the training images and their augmentations repeatable, for the same num_workers
+                 (None: different every time).  The split of split_training_dataset is always the same
     :return: Training dataloader, Validation dataloader, number of training images, number of validation images
     """
     if smart_batching and not padding:
@@ -122,7 +130,8 @@ def prep_train_val_dataloaders(dir_train_img, dir_train_mask, split_training_dat
     train_set = ImageMaskDataset(dir_train_img, dir_train_mask, augmentations=augmentations,
                                  padding=padding and not smart_batching,
                                  individual_padding=individual_padding or smart_batching, image_names=train_image_names, **shared)
-    train_loader = _make_loader(train_set, batch_size, num_workers, shuffle=True, smart_batching=smart_batching)
+    train_loader = _make_loader(train_set, batch_size, num_workers, shuffle=True, smart_batching=smart_batching,
+                                seed=seed)
     if not dir_val_img:
         return train_loader, None, len(train_set), 0
 

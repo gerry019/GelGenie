@@ -112,6 +112,10 @@ Parameters are merged in priority order: **CLI flags > `--parameter_config` > `-
 (`nat_comms_2025_configs/`) contain hardcoded EDDIE-cluster absolute paths; training has no other EDDIE-specific
 settings (the batch tools are in `legacy/eddie/`).
 
+**Seed:** `[training] seed = 8` (or `--seed`; 8 is the project's default choice, and `false`, the setting if none is given, means no seed) fixes the starting weights, image order and augmentations, for
+the same `num_workers`. The training loader has its own generator. A resumed session derives a new seed from the seed and its
+checkpoint's epoch. The train/validation split does not depend on it.
+
 **Devices:** `device = "gpu"` uses CUDA, or MPS on Apple Silicon; `"tpu"` uses `torch_xla` (Colab and Google Cloud
 TPU VMs). Every device difference lives in `training/devices.py`; the training loop has no device branches. TPU runs
 are only checked by hand (tests use a stand-in `torch_xla`). wandb is optional; set `wandb_project`/`wandb_entity`

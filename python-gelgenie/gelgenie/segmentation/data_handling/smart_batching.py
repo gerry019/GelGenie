@@ -17,26 +17,29 @@ class SimilarSizeBatchSampler(Sampler):
     and visits the batches in a random order.
     """
 
-    def __init__(self, sizes, batch_size):
+    def __init__(self, sizes, batch_size, generator=None):
         """
         :param sizes: (height, width) of each image.  Orientation is ignored, since augmentations rotate by 90 degrees
         :param batch_size: (int) Number of images per batch
+        :param generator: torch.Generator that decides the batches and their order (None: PyTorch's global one)
         """
         super().__init__()
         self.sizes = [(max(size), min(size)) for size in sizes]
         self.batch_size = batch_size
+        self.generator = generator
 
     def __len__(self):
         return -(-len(self.sizes) // self.batch_size)
 
     def __iter__(self):
-        order = sorted(torch.randperm(len(self.sizes)).tolist(), key=lambda i: self.sizes[i])  # random among equals
+        order = torch.randperm(len(self.sizes), generator=self.generator).tolist()
+        order.sort(key=lambda i: self.sizes[i])  # stays random among equals
         lengths = [self.batch_size] * (len(self.sizes) // self.batch_size)
         leftover = len(self.sizes) % self.batch_size
         if leftover:  # the smaller batch goes anywhere, or it would always hold the largest images
-            lengths.insert(int(torch.randint(len(lengths) + 1, (1,))), leftover)
+            lengths.insert(int(torch.randint(len(lengths) + 1, (1,), generator=self.generator)), leftover)
         batches = [batch.tolist() for batch in torch.tensor(order).split(lengths)]
-        yield from (batches[i] for i in torch.randperm(len(batches)).tolist())
+        yield from (batches[i] for i in torch.randperm(len(batches), generator=self.generator).tolist())
 
 
 def pad_and_collate(samples):
