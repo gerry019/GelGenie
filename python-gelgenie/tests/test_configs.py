@@ -152,12 +152,13 @@ def test_invalid_seed_raises(seed):
         es.environment_checks(es.apply_defaults(minimal_config(seed=seed)))
 
 
-def test_mask_comparison_configs_only_differ_in_their_masks():
+def test_mask_comparison_configs_only_differ_in_their_training_masks():
     old, new = (toml.load(CONFIG_DIR / 'specific_models' / 'three_class_2027' / f'c2027_{masks}_masks_percentile_groupnorm.toml')
                 for masks in ('old', 'v2'))
     assert old['training']['seed'] is not False
+    assert old['training']['selection_metric'] == old['training']['model_cleanup_metric'] == 'Macro Foreground Dice Score'
     for config in (old, new):
-        del config['experiment_name'], config['data']['dir_train_mask'], config['data']['dir_val_mask']
+        del config['experiment_name'], config['data']['dir_train_mask']
     assert old == new
 
 

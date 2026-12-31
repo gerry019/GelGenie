@@ -2,7 +2,6 @@
 # The network and preprocessing are those of early_attempts_with_old_masks/c2027_percentile_groupnorm.toml (percentile
 # normalisation and GroupNorm), without signal-aware augmentations or input transforms.
 # About half of the gels only have band labels (B_ masks): wells predicted in them are not penalised.
-# To use other masks of the same gels, change the folders in dir_train_mask and dir_val_mask (e.g. masks_v2 to masks).
 # The other labs are the test set.  oncimmune is left out: it has no v2 masks.
 # Run with: gelseg_train --parameter_config <this file>
 # To train for longer, resume with load_checkpoint = 300 and a higher epochs (a multiple of 100).
@@ -62,7 +61,9 @@ scheduler_type = "CosineAnnealingWarmRestarts"
 save_checkpoint = true
 checkpoint_frequency = 1
 model_cleanup_frequency = 5
-model_cleanup_metric = "Mean Band-Well Dice Score"   # called "Dice Score" in the C2026 config
+darkened_validation = []     # off to save time (about 8 s per epoch): evaluation gives the same scores afterwards
+selection_metric = "Macro Foreground Dice Score"   # picks the best epoch, calculated as in evaluation
+model_cleanup_metric = "Macro Foreground Dice Score"   # keeps the checkpoints of the two best epochs
 wandb_track = true
 wandb_entity = "gertrude-university-of-malta"
 wandb_project = "digital-discovery-paper"

@@ -1,7 +1,7 @@
-# The control for c2027_v2_masks_percentile_groupnorm.toml: the same gels and settings, but with the masks from before they
-# were corrected (masks and val_masks instead of masks_v2 and val_masks_v2).
-# The two runs log their validation scores against different masks, so do not compare their logs.  Compare the trained models
-# with an evaluation in which both are scored against the v2 masks, at the same epoch.
+# The control for c2027_v2_masks_percentile_groupnorm.toml: the same gels and settings, but with the training masks from
+# before they were corrected (masks instead of masks_v2).  Both runs are validated on the v2 masks, so their best epochs are
+# picked in the same way.  The main comparison is epoch 300 of both runs; the best epoch of each is the second one.  Score both
+# models against the same held-out v2 masks.
 # Run with: gelseg_train --parameter_config <this file>
 
 experiment_name = "c2027_old_masks_percentile_groupnorm"
@@ -22,8 +22,8 @@ dir_train_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/da
     "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/shih_lab/masks"]
 dir_val_img = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/dunn_lab/val_images",
     "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/shih_lab/val_images"]
-dir_val_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/dunn_lab/val_masks",
-    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/shih_lab/val_masks"]
+dir_val_mask = ["/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/dunn_lab/val_masks_v2",
+    "/Users/matt/Documents/UM_collabs/gertrude_gelgenie_2025_26/data/gelgenie_2027/shih_lab/val_masks_v2"]
 exclude_images = ["M_287"]     # 3685 x 2753 pixels: its batch would need 37 GB of memory
 split_training_dataset = false
 apply_augmentations = true
@@ -59,7 +59,9 @@ scheduler_type = "CosineAnnealingWarmRestarts"
 save_checkpoint = true
 checkpoint_frequency = 1
 model_cleanup_frequency = 5
-model_cleanup_metric = "Mean Band-Well Dice Score"   # called "Dice Score" in the C2026 config
+darkened_validation = []     # off to save time (about 8 s per epoch): evaluation gives the same scores afterwards
+selection_metric = "Macro Foreground Dice Score"   # picks the best epoch, calculated as in evaluation
+model_cleanup_metric = "Macro Foreground Dice Score"   # keeps the checkpoints of the two best epochs
 wandb_track = true
 wandb_entity = "gertrude-university-of-malta"
 wandb_project = "digital-discovery-paper"
