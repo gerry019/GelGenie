@@ -15,6 +15,9 @@ An experiment folder (<base_dir>/<experiment_name>/) holds:
 Besides the losses and Dice scores, each validation logs the bands and wells found (metrics/object_metrics.py) and the
 Dice on darkened copies of the validation gels (darkened_validation).  Neither affects training or the 'best' epoch.
 
+The 'best' epoch has the highest selection_metric.  The Macro Dice scores are calculated as in evaluation; the other Dice
+scores keep the rules of older logs (see metrics/validation_dice.py).
+
 Gels with a B_ mask only have band labels.  With ignore_unlabelled_wells = true, wells predicted in them are not penalised in
 the losses, and they do not count towards the validation scores that involve wells.
 
@@ -49,11 +52,13 @@ from .devices import select_device
 from .training_setup import core_setup
 from ..data_handling import prep_train_val_dataloaders
 from ..helper_functions.general_functions import create_dir_if_empty, create_summary_table
-from ..helper_functions.training_logs import (MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE, class_dice_name,
-                                              current_metric_name, darkened_dice_name, load_training_logs)
+from ..helper_functions.training_logs import (MACRO_FOREGROUND_DICE, MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE,
+                                              class_dice_name, current_metric_name, darkened_dice_name, load_training_logs,
+                                              macro_dice_name)
 from ..evaluation.predict import unpad_slices
 from ..helper_functions.segments import IGNORE_LABEL, SHARED_LABELS, complete_model_config, scored_segments, to_shared_labels
-from ..metrics.object_metrics import count_found_objects, find_labelled_objects, percentage
+from ..metrics.object_metrics import count_found_objects, false_objects_in_empty_gels, find_labelled_objects, percentage
+from ..metrics.segmentation_metrics import class_dice_scores, macro_dice
 from ..metrics.validation_dice import as_one_hot, validation_dice_scores
 from ..plotting.training_figures import plot_stats, visualise_segmentation
 from .losses import dice_loss, merge_wells_into_background, unet_weight_map
@@ -157,6 +162,7 @@ class TrainingHandler:
         self.sample_frequency = training_parameters['sample_frequency']  # example figures every N epochs (0: never)
         # old configs may use an older metric name (e.g. 'Dice Score'): translate it to the current one
         self.model_cleanup_metric = current_metric_name(training_parameters['model_cleanup_metric'])
+        self.selection_metric = current_metric_name(training_parameters['selection_metric'])
 
         # 5. Starting checkpoint: restores the weights (and optimiser/scheduler state), the epoch to continue from
         #    and the stage.  Fine-tuning then moves on to the next stage.  Must come after step 4, since it loads
@@ -173,7 +179,7 @@ class TrainingHandler:
         self.train_loader, self.val_loader, self.train_image_count, self.val_image_count = prep_train_val_dataloaders(
             **data_parameters, seed=session_seed)
         if self.val_loader is None and type(self.scheduler).__name__ == 'ReduceLROnPlateau':
-            raise RuntimeError('The ReduceLROnPlateau scheduler follows the validation Dice, so it needs a validation set.')
+            raise RuntimeError('The ReduceLROnPlateau scheduler follows the selection_metric, so it needs a validation set.')
         if self.val_loader is None and self.model_cleanup_frequency > 0 and \
                 self.model_cleanup_metric not in ('Training Loss', 'Dice Loss', 'Cross-Entropy Loss'):
             raise RuntimeError(f'Checkpoint cleanup ranks epochs by {self.model_cleanup_metric}, which needs a '
@@ -183,7 +189,7 @@ class TrainingHandler:
         # copies of the validation gels that are this many times darker, scored in every validation
         self.darkened_val_sets = {factor: self.val_loader.dataset.darkened(factor)
                                   for factor in training_parameters['darkened_validation']} if self.val_loader else {}
-        self._labelled_objects = {}  # bands and wells of each validation gel, filled in by the first validation
+        self._validation_truth = {}  # mask and labelled objects of each validation gel, filled in by the first validation
 
         # whether gels with band-only (B_) masks need special treatment
         self.ignore_unlabelled_wells = training_parameters['ignore_unlabelled_wells'] and 'well' in self.segments
@@ -305,6 +311,7 @@ class TrainingHandler:
                            ['Checkpoints', str(self.checkpoint_saving)],
                            ['Optimizer', training_parameters['optimizer_type']],
                            ['Scheduler', training_parameters['scheduler_type']],
+                           ['Best epoch picked by', self.selection_metric],
                            ['Network', model_parameters['model_name']],
                            ['wandb', f'run {self.wandb_id}' if self.wandb_run else 'off'],
                            ['Date/time started', time_started]]
@@ -397,13 +404,16 @@ class TrainingHandler:
 
     def clean_up_checkpoints(self, session_metrics):
         """
-        Deletes this session's checkpoints, except the two best by model_cleanup_metric, every 100th epoch and the
-        latest one.
+        Deletes this session's checkpoints, except the two best by model_cleanup_metric, the best by selection_metric,
+        every 100th epoch and the latest one.
         """
-        metric = session_metrics[self.model_cleanup_metric]
-        lower_is_better = 'Loss' in self.model_cleanup_metric
-        ranked = sorted(range(len(metric)), key=lambda i: metric[i], reverse=not lower_is_better)
-        keep = {session_metrics['Epoch'][i] for i in ranked[:2]}
+        def best_epochs(metric, count):
+            scores = pd.Series(session_metrics[metric], index=session_metrics['Epoch'])
+            return scores.sort_values(ascending='Loss' in metric, kind='stable').index[:count]  # NaN comes last
+
+        keep = set(best_epochs(self.model_cleanup_metric, 2))
+        if self.selection_metric in session_metrics:  # not without a validation set
+            keep.update(best_epochs(self.selection_metric, 1))
         deleted_epochs = []
         for epoch_id in session_metrics['Epoch'][:-1]:
             model_file = join(self.checkpoints_folder, 'checkpoint_epoch_%s.pth' % epoch_id)
@@ -485,6 +495,8 @@ class TrainingHandler:
         :return: Validation loss and scores of the epoch, and the first sample if there is one (for wandb)
         """
         epoch_scores, object_counts = defaultdict(list), []  # the scores stay on the device until the end of the epoch
+        # Dice of every gel per class, for the original gels (1) and each darkening factor
+        gel_dice = {factor: {name: [] for name in self.segments} for factor in (1, *self.darkened_val_sets)}
         save_samples = self.sample_frequency > 0 and (epoch % self.sample_frequency == 0 or epoch == self.max_epochs)
         seg_sample_package = {}
         self.net.eval()
@@ -504,13 +516,19 @@ class TrainingHandler:
                 for name, value in scores.items():
                     epoch_scores[name].append(value)
 
-                object_counts += self._count_objects(masks_pred, batch, b_index, scored)
+                # calculated as in evaluation: on the gel without its padding, in the shared labels
+                truth, labelled_objects = self._truth_without_padding(batch, b_index)
+                predicted = self._labels_without_padding(masks_pred, batch)
+                for name, value in class_dice_scores(predicted, truth, scored).items():
+                    gel_dice[1][name].append(value)
+                object_counts += count_found_objects(predicted, labelled_objects, scored)
                 for factor, dataset in self.darkened_val_sets.items():
                     dark_image = dataset[b_index]['image'][None].to(self.device.torch_device, dtype=torch.float32)
-                    dark_scores = validation_dice_scores(self.net(dark_image), true_masks, self.segments)
+                    dark_logits = self.net(dark_image)
                     self.device.sync()
-                    for name in scored:
-                        epoch_scores[darkened_dice_name(name, factor)].append(dark_scores[class_dice_name(name)])
+                    dark_predicted = self._labels_without_padding(dark_logits, batch)
+                    for name, value in class_dice_scores(dark_predicted, truth, scored).items():
+                        gel_dice[factor][name].append(value)
 
                 if save_samples and b_index < 3:  # example outputs
                     sample = self._save_validation_sample(images, masks_pred, true_masks, scores, epoch,
@@ -519,36 +537,50 @@ class TrainingHandler:
                         seg_sample_package = sample
 
         # every score gets a column in the log, even if no gel has well labels (NaN)
-        names = [class_dice_name(name) for name in self.segments] + [MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE] + \
-                [darkened_dice_name(name, factor) for factor in self.darkened_val_sets for name in self.segments]
+        names = [class_dice_name(name) for name in self.segments] + [MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE]
         averages = dict.fromkeys(names, float('nan'))
         averages.update({name: float(sum(values)) / len(values) for name, values in epoch_scores.items()})
         # the mean of the class averages (without NaN), since the classes may be scored on different numbers of gels
         averages[MEAN_BAND_WELL_DICE] = float(pd.Series([averages[class_dice_name(name)] for name in self.segments]).mean())
-        return {**averages, **self._object_scores(object_counts)}, seg_sample_package
+        macro = {macro_dice_name(name): value for name, value in macro_dice(gel_dice[1]).items()}
+        for factor in self.darkened_val_sets:
+            means = macro_dice(gel_dice[factor])
+            macro.update({darkened_dice_name(name, factor): means[name] for name in self.segments})
+        return {**averages, **macro, **self._object_scores(object_counts)}, seg_sample_package
 
-    def _count_objects(self, masks_pred, batch, index, scored):
+    def _labels_without_padding(self, logits, batch):
+        """The label map (in the shared labels) predicted for one validation gel, from the network output [1, C, H, W]."""
+        labels = logits[0].argmax(dim=0).cpu().numpy()
+        return to_shared_labels(labels[unpad_slices(batch)], self.segments)
+
+    def _truth_without_padding(self, batch, index):
         """
-        Counts the bands and wells (those in scored) found in one validation gel (validation uses one gel per batch, in a
-        fixed order).
+        The mask (in the shared labels) and labelled objects of one validation gel.  Validation uses one gel per batch, in a
+        fixed order, so they are only prepared once.
         """
-        dataset, crop = self.val_loader.dataset, unpad_slices(batch)
-        if index not in self._labelled_objects:
-            truth = to_shared_labels(batch['mask'][0].numpy()[crop], self.segments)
-            self._labelled_objects[index] = find_labelled_objects(truth, dataset.raw_grey(dataset.image_names[index]))
-        predicted = masks_pred[0].argmax(dim=0).cpu().numpy()[crop]
-        return count_found_objects(to_shared_labels(predicted, self.segments), self._labelled_objects[index], scored)
+        if index not in self._validation_truth:
+            dataset = self.val_loader.dataset
+            truth = to_shared_labels(batch['mask'][0].numpy()[unpad_slices(batch)], self.segments)
+            truth = truth.astype(np.uint8)  # a small copy, so the batch is not kept in memory
+            self._validation_truth[index] = truth, find_labelled_objects(truth, dataset.raw_grey(dataset.image_names[index]))
+        return self._validation_truth[index]
 
     def _object_scores(self, object_counts):
         """Log entries for the bands and wells found, over all validation gels together (% found, number of false ones)."""
-        scores, counts = {}, ['labelled', 'found', 'faint', 'faint_found', 'false']
+        scores, counts = {}, ['labelled', 'found', 'faint', 'faint_found', 'false', 'gt_pct', 'pred_pct']
         for name in self.segments:  # all totals are 0 if no gel has labels of the class
-            totals = pd.DataFrame([row for row in object_counts if row['class'] == name], columns=counts).sum()
+            table = pd.DataFrame([row for row in object_counts if row['class'] == name], columns=counts)
+            totals = table.sum()
             title = f'{name.capitalize()}s'
             scores[f'{title} Found (%)'] = percentage(totals['found'], totals['labelled'])
             if name == 'band':
                 scores['Faint Bands Found (%)'] = percentage(totals['faint_found'], totals['faint'])
             scores[f'False {title}'] = int(totals['false'])
+            if name == 'well':  # gels known to have no wells, where false wells do not affect the Macro Dice
+                empty = false_objects_in_empty_gels(table)
+                scores['False Wells per Gel without Wells'] = empty['false_per_empty_gel']
+                scores['Gels without Wells with False Wells (%)'] = percentage(empty['empty_gels_with_false'], empty['empty_gels'])
+                scores['False Well Area in Gels without Wells (%)'] = empty['false_area_pct']
         return scores
 
     def _save_validation_sample(self, images, masks_pred, true_masks, scores, epoch, image_name):
@@ -591,15 +623,16 @@ class TrainingHandler:
             found = [f'{name.capitalize()}s Found (%)' for name in self.segments]
             if 'band' in self.segments:
                 found.append('Faint Bands Found (%)')
-            plots = [['Training Loss', 'Validation Loss'], dice, found, ['Learning Rate']]
+            macro = [MACRO_FOREGROUND_DICE] + [macro_dice_name(name) for name in self.segments]
+            plots = [['Training Loss', 'Validation Loss'], macro, dice, found, ['Learning Rate']]
             if self.darkened_val_sets:
-                plots.insert(3, [darkened_dice_name(name, f) for name in self.segments for f in self.darkened_val_sets])
+                plots.insert(4, [darkened_dice_name(name, f) for name in self.segments for f in self.darkened_val_sets])
         return plots + [['Dice Loss', 'Cross-Entropy Loss']]  # skipped if a loss is not used
 
     def _step_scheduler(self, epoch_metrics):
-        """Advances the scheduler once per epoch.  ReduceLROnPlateau follows the validation Mean Band-Well Dice."""
+        """Advances the scheduler once per epoch.  ReduceLROnPlateau follows the selection_metric."""
         if type(self.scheduler).__name__ == 'ReduceLROnPlateau':
-            self.scheduler.step(epoch_metrics[MEAN_BAND_WELL_DICE])
+            self.scheduler.step(epoch_metrics[self.selection_metric])
         elif self.scheduler is not None:
             self.scheduler.step()
 
@@ -652,7 +685,7 @@ class TrainingHandler:
             if self.wandb_run:
                 self._log_to_wandb(epoch_metrics, seg_sample_package)
 
-            # checkpoints: the last epoch is always saved; cleanup keeps the best two, every 100th and the latest
+            # checkpoints: the last epoch is always saved; see clean_up_checkpoints for the ones it keeps
             if self.checkpoint_saving and (epoch == self.max_epochs or epoch % self.checkpoint_save_frequency == 0):
                 self.save_checkpoint('checkpoint_epoch_%s.pth' % epoch)
             if self.model_cleanup_frequency > 0 and epoch % self.model_cleanup_frequency == 0:

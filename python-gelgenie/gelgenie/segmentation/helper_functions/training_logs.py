@@ -16,8 +16,10 @@ import re
 from os.path import join
 
 import pandas as pd
+import toml
 
-MEAN_BAND_WELL_DICE = 'Mean Band-Well Dice Score'  # picks the best epoch
+MEAN_BAND_WELL_DICE = 'Mean Band-Well Dice Score'  # picks the best epoch, unless the config has another selection_metric
+MACRO_FOREGROUND_DICE = 'Macro Foreground Dice Score'  # the same calculation as in evaluation (segmentation_metrics.macro_dice)
 MERGED_FOREGROUND_DICE = 'Merged Foreground Dice Score'
 CLASS_DICE_NAMES = {1: 'Band Dice Score', 2: 'Well Dice Score'}  # other classes: 'Class <index> Dice Score'
 
@@ -41,9 +43,23 @@ def class_dice_name(segment):
     return CLASS_DICE_NAMES.get(segment, f'Class {segment} Dice Score')
 
 
+def macro_dice_name(name):
+    """Log column of a macro Dice (see segmentation_metrics.macro_dice): name is 'band', 'well' or 'foreground'."""
+    return f'Macro {name.capitalize()} Dice Score'
+
+
 def darkened_dice_name(segment, factor):
-    """Log column of a class's validation Dice on gels that are `factor` times darker, e.g. 'Band Dice Score (4x darker)'."""
-    return f'{class_dice_name(segment)} ({factor:g}x darker)'
+    """
+    Log column of a class's macro Dice on validation gels that are `factor` times darker: 'Macro Band Dice Score (4x darker)'.
+    Logs from before 2027 have 'Band Dice Score (4x darker)', which follows the older rules (see metrics.validation_dice).
+    """
+    return f'{macro_dice_name(segment)} ({factor:g}x darker)'
+
+
+def selection_metric_choices(segments):
+    """The logged validation scores that can pick the best epoch of a model with these segments."""
+    return [MACRO_FOREGROUND_DICE, MEAN_BAND_WELL_DICE, MERGED_FOREGROUND_DICE] + \
+           [name(segment) for segment in segments for name in (macro_dice_name, class_dice_name)]
 
 
 def current_metric_name(name):
@@ -61,6 +77,11 @@ def _session_order(path):
     return (name != 'training_stats.csv', timestamp.group(1) if timestamp else '', name)
 
 
+def _session_logs(exp_folder):
+    """Paths of an experiment's log files, one per session, in the order they were written."""
+    return sorted(glob.glob(join(exp_folder, 'training_logs', 'training_stats*.csv')), key=_session_order)
+
+
 def load_training_logs(exp_folder):
     """
     Reads every training log of an experiment into one table, one row per epoch, in training order.
@@ -69,7 +90,7 @@ def load_training_logs(exp_folder):
     :param exp_folder: Experiment folder (containing training_logs/)
     :return: pandas DataFrame with an 'Epoch' and a 'Stage' column
     """
-    files = sorted(glob.glob(join(exp_folder, 'training_logs', 'training_stats*.csv')), key=_session_order)
+    files = _session_logs(exp_folder)
     if not files:
         raise FileNotFoundError(f'No training logs (training_logs/training_stats*.csv) found in {exp_folder}')
     tables = []
@@ -92,19 +113,31 @@ def saved_checkpoint_epochs(exp_folder):
     return epochs
 
 
-EPOCH_SPEC_HELP = ("an epoch number, 'best' (highest validation Mean Band-Well Dice among saved checkpoints of the "
+def selection_metric(exp_folder):
+    """
+    The validation metric that picks an experiment's best epoch: selection_metric in the config of its latest logged session.
+    Experiments from before this setting existed use the Mean Band-Well Dice.
+    """
+    checkpoint = re.search(r'_from_(\d+)_\d{8}_\d{6}\.csv$', _session_logs(exp_folder)[-1])  # none for the first run
+    path = join(exp_folder, f'config_from_epoch_{checkpoint.group(1)}.toml' if checkpoint else 'config.toml')
+    config = toml.load(path) if os.path.isfile(path) else {}
+    return current_metric_name(config.get('training', {}).get('selection_metric', MEAN_BAND_WELL_DICE))
+
+
+EPOCH_SPEC_HELP = ("an epoch number, 'best' (highest validation score, by the selection_metric of the experiment's config "
+                   "or else the Mean Band-Well Dice, among saved checkpoints of the "
                    "latest fine-tuning round, or of the whole run if it was never fine-tuned), 'best_all_stages' "
                    "(the same, across all training stages) or 'best_from_<N>' (only from epoch N onwards, across "
                    "stages, e.g. for older fine-tuned models whose logs have no stage information)")
 
 
-def select_epoch(exp_folder, epoch_spec, metric=MEAN_BAND_WELL_DICE):
+def select_epoch(exp_folder, epoch_spec, metric=None):
     """
     Works out which checkpoint epoch to load.  'best' options only consider epochs that still have a saved
-    checkpoint, since old checkpoints are usually cleaned up during training.
+    checkpoint, since old checkpoints are usually cleaned up during training, and a value of the metric.
     :param exp_folder: Experiment folder (containing checkpoints/ and training_logs/)
     :param epoch_spec: See EPOCH_SPEC_HELP
-    :param metric: Validation metric to maximise for the 'best' options
+    :param metric: Validation metric to maximise for the 'best' options (None: the experiment's selection_metric)
     :return: Epoch number (int)
     """
     spec = str(epoch_spec)
@@ -121,7 +154,7 @@ def select_epoch(exp_folder, epoch_spec, metric=MEAN_BAND_WELL_DICE):
     elif spec != 'best_all_stages':
         raise ValueError(f'Epoch {epoch_spec} not recognised: give {EPOCH_SPEC_HELP}.')
 
-    metric = current_metric_name(metric)
+    metric = current_metric_name(metric) if metric else selection_metric(exp_folder)
     if metric not in logs:
         raise ValueError(f'The training logs of {exp_folder} have no {metric} column, so no best epoch can be chosen.')
     saved = saved_checkpoint_epochs(exp_folder)

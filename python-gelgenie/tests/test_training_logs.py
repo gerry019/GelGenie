@@ -6,6 +6,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+import toml
 import torch
 import torch.nn.functional as F
 
@@ -66,6 +67,25 @@ def test_best_only_considers_the_latest_fine_tuning_round(tmp_path):
         checkpoints=[1, 2, 3, 4])
     assert select_epoch(folder, 'best') == 3
     assert select_epoch(folder, 'best_all_stages') == 2
+
+
+MACRO = {'selection_metric': 'Macro Foreground Dice Score'}
+
+
+@pytest.mark.parametrize('configs, resumed_from, best', [
+    ({}, [], 1), ({'config.toml': {}}, [], 1),  # experiments from before the setting existed
+    ({'config.toml': MACRO}, [], 2),
+    # the latest session decides, even if it went back to an earlier checkpoint
+    ({'config.toml': {}, 'config_from_epoch_2.toml': {}, 'config_from_epoch_1.toml': MACRO}, [2, 1], 2)])
+def test_best_follows_the_selection_metric_of_the_config(tmp_path, configs, resumed_from, best):
+    log = pd.DataFrame({'Epoch': [1, 2, 3], 'Mean Band-Well Dice Score': [0.9, 0.5, 0.6],
+                        'Macro Foreground Dice Score': [np.nan, 0.8, 0.7]})
+    sessions = {f'training_stats_resumed_from_{epoch}_20270101_12000{i}.csv': log for i, epoch in enumerate(resumed_from)}
+    folder = write_experiment(tmp_path / 'exp', {'training_stats.csv': log, **sessions}, checkpoints=[1, 2, 3])
+    for name, training in configs.items():
+        (folder / name).write_text(toml.dumps({'training': training}))
+    assert select_epoch(folder, 'best') == select_epoch(folder, 'best_all_stages') == best
+    assert select_epoch(folder, 'best_from_3') == 3
 
 
 def test_unknown_epoch_option_raises(tmp_path):

@@ -6,7 +6,8 @@ Dice scores logged for each validation epoch (the soft Dice loss itself is in tr
 
 Training convention (kept from the older training logs, so old and new log rows can be compared): Dice is
 (2|A∩B| + eps) / (|A| + |B| + eps), so a class that is empty in both the prediction and the ground truth scores 1.
-Evaluation (metrics.segmentation_metrics) instead reports NaN when the ground truth has no pixels of a class.
+Evaluation (metrics.segmentation_metrics) instead reports NaN when the ground truth has no pixels of a class.  The 'Macro'
+Dice scores in the training logs follow the evaluation rules, on gels without their padding (segmentation_metrics.macro_dice).
 
 Everything stays on the device (no .item() calls), so training and validation do not stall a TPU.
 """
@@ -35,7 +36,7 @@ def validation_dice_scores(logits, true_masks, segments=None):
     :param true_masks: Class index masks in the model's labels, [N, H, W]
     :param segments: What the model segments, e.g. ['well'] (names the per-class scores; defaults from C)
     :return: dict of metric name -> 0-d tensor: one Dice per segmented class (e.g. 'Band Dice Score'), their mean
-             ('Mean Band-Well Dice Score', which picks the best epoch) and the Dice of all foreground classes
+             ('Mean Band-Well Dice Score', which picks the best epoch by default) and the Dice of all foreground classes
              merged into one ('Merged Foreground Dice Score').  For a single-class model (band-only or well-only)
              all three are that class's Dice.
     """

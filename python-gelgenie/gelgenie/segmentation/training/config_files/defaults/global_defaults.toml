@@ -59,6 +59,8 @@ darkened_validation = [4, 16]
 wandb_track = true # Whether to track training with wandb (skipped with a warning if wandb is not installed)
 wandb_project = 'gelgenie' # wandb project to log to
 wandb_entity = '' # wandb team/user to log to ('' = your default entity)
-model_cleanup_frequency = 0 # Every N epochs, delete all checkpoints except the 2 best and every 100th (0 keeps all)
-model_cleanup_metric = 'Mean Band-Well Dice Score' # metric ranking this session's epochs for cleanup ('Loss' metrics: lower is better)
+model_cleanup_frequency = 0 # Every N epochs, delete all checkpoints except the best ones and every 100th (0 keeps all)
+selection_metric = 'Mean Band-Well Dice Score' # validation Dice that picks the 'best' epoch (and steers ReduceLROnPlateau).
+# 'Macro Foreground Dice Score' is calculated as in evaluation: a few false well pixels in a gel without wells cannot change it
+model_cleanup_metric = 'Mean Band-Well Dice Score' # cleanup keeps this session's 2 best epochs by this metric ('Loss': lower is better) and the best by selection_metric
 restart_wandb = false # Whether to restart wandb run if continuing from a checkpoint

@@ -61,6 +61,7 @@ Some settings to be aware of:
 - **What the model segments:** set `segments` in the `[model]` section to `["band"]`, `["well"]` or `["band", "well"]`.  Alternatively, set only `classes`: 2 means bands only and 3 means bands and wells.  The masks are converted to match automatically.
 - **Class weighting:** `class_loss_weighting = true` weights the loss by how rare each class is in the training masks.  The weights are computed automatically, and `class_loss_weight_damper` can scale them (one multiplier per class, background included).
 - **Validation:** besides the Dice scores, every validation logs the share of bands, faint bands and wells found, and the Dice on darkened copies of the validation gels (`darkened_validation`, `[]` turns it off).
+- **Best epoch:** `selection_metric` is the validation score that picks the `best` epoch.  Set it to `"Macro Foreground Dice Score"` to use the same calculation as in evaluation (bands and wells are each averaged over the gels that have them).
 - **Example segmentations:** saved every `sample_frequency` epochs (default 10; 0 turns them off).
 - **Hardware:** set `device` in the `[processing]` section to `"cpu"`, `"gpu"` (CUDA, or Apple Silicon if there is no CUDA) or `"tpu"` (requires PyTorch/XLA).  If the requested device is not available, training falls back to another one.
 
@@ -126,6 +127,7 @@ This writes one figure, `path/to/output/figures/<folder>/<gel>.png`, showing the
 | `per_model/<model>/<dataset>/<gel>/` | Only with `--model_outputs`: everything one model made for one gel (listed below) |
 | `metrics/band/`, `metrics/well/`, `metrics/mean_band_well/`, `metrics/merged_foreground/` | With masks: per-gel metrics, mean ± SD and means per dataset, one folder per metric group |
 | `metrics/objects_found/` | With masks: how many labelled bands and wells were found, how many faint bands, and how many false ones |
+| `metrics/macro_dice/` | With masks: the mean Dice of each class over the gels that have it, and the mean of these class means |
 | `comparison_table.md` | With masks: every metric group side by side |
 | `run_info.toml` | With `--run_name`: the settings, models and gels of the run |
 

@@ -116,8 +116,9 @@ def test_training_records_new_metric_names_and_stage(make_gel_set, tmp_path):
     log = pd.read_csv(tmp_path / 'runs' / 'run' / 'training_logs' / 'training_stats.csv')
     for column in ('Mean Band-Well Dice Score', 'Merged Foreground Dice Score', 'Band Dice Score', 'Well Dice Score',
                    'Validation Loss', 'Training Loss', 'Stage', 'Epoch', 'Bands Found (%)', 'Faint Bands Found (%)',
-                   'Wells Found (%)', 'False Bands', 'False Wells', 'Band Dice Score (4x darker)',
-                   'Well Dice Score (16x darker)'):
+                   'Wells Found (%)', 'False Bands', 'False Wells', 'Macro Band Dice Score (4x darker)',
+                   'Macro Well Dice Score (16x darker)', 'Macro Band Dice Score', 'Macro Well Dice Score',
+                   'Macro Foreground Dice Score', 'False Wells per Gel without Wells'):
         assert column in log, column
     assert log['Stage'].tolist() == [0]
     assert (tmp_path / 'runs' / 'run' / 'config.toml').exists()
@@ -139,7 +140,7 @@ def test_validation_extras_and_sample_frequency(make_gel_set, tmp_path):
     assert scores['Bands Found (%)'] == scores['Wells Found (%)'] == 100
     assert scores['False Bands'] == scores['False Wells'] == 0
     assert scores['Band Dice Score'] == pytest.approx(1)
-    assert scores['Band Dice Score (16x darker)'] == pytest.approx(0, abs=1e-3)
+    assert scores['Macro Band Dice Score (16x darker)'] == 0
 
     off = make_trainer(image_dir, mask_dir, 3, tmp_path / 'other', sample_frequency=0, darkened_validation=[])
     scores, sample = off.eval_epoch(1)
@@ -410,3 +411,87 @@ def test_runs_with_the_same_seed_train_alike(make_gel_set, tmp_path):
         run.full_training()
     for a, b in zip(*(run.net.state_dict().values() for run in runs), strict=True):
         assert torch.allclose(a, b)
+
+
+# ---------------------------------------------------------------- choosing the best epoch
+
+MACRO = 'Macro Foreground Dice Score'
+
+
+class FillsPadding(ThresholdModel):
+    def forward(self, x):
+        out = super().forward(x)
+        out[:, 2][x[:, 0] == 0] = 20  # wells in the padding
+        return out
+
+
+@pytest.mark.slow
+def test_validation_and_evaluation_give_the_same_macro_dice(make_gel_set, tmp_path):
+    import pandas as pd
+    from gelgenie.segmentation.evaluation.core_functions import evaluate
+    from gelgenie.segmentation.evaluation.models import model_method
+    from gelgenie.segmentation.evaluation.test_sets import GelSet
+
+    class Imperfect(FillsPadding):
+        def forward(self, x):
+            out = super().forward(x)
+            out[..., :40] = torch.tensor([10., 0, 0])[:, None, None]  # misses the left of the gel
+            return out
+
+    image_dir, mask_dir, names = make_gel_set(shapes=[(96, 128), (90, 120), (70, 130)], band_only=1)
+    tifffile.imwrite(mask_dir / f'{names[1]}.tif', synthetic_mask((90, 120), wells=False))  # a gel without wells
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', darkened_validation=[1.5, 16], sample_frequency=0)
+    trainer.net = Imperfect(3)
+    logged, _ = trainer.eval_epoch(1)
+    evaluate([model_method(Imperfect(3), 'm')], [GelSet('set', str(image_dir), str(mask_dir))],
+             str(tmp_path / 'out'), figures=False, darkening=(1.5, 16))
+    evaluated = pd.read_csv(tmp_path / 'out/metrics/macro_dice/summary.csv').set_index('class')['dice']
+    for name in ('band', 'well', 'foreground'):
+        assert 0 < logged[f'Macro {name.capitalize()} Dice Score'] == pytest.approx(evaluated[name], abs=1e-12) and evaluated[name] < 1
+    darkened = pd.read_csv(tmp_path / 'out/metrics/darkened/summary.csv').set_index('darkened')
+    for factor in (1.5, 16):  # 1.5x darker: bands are still found, but wells are taken for bands
+        for name in ('band', 'well'):
+            assert logged[f'Macro {name.capitalize()} Dice Score ({factor:g}x darker)'] == pytest.approx(
+                darkened.loc[factor, f'{name}_dice'], abs=1e-12)
+    assert 0 < darkened.loc[1.5, 'band_dice'] < 1
+    assert logged['Gels without Wells with False Wells (%)'] == 100
+    assert logged['False Wells per Gel without Wells'] == 2  # the third well is in the part that the model misses
+
+
+@pytest.mark.slow
+def test_predictions_in_the_padding_do_not_change_the_macro_dice(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(shapes=[(90, 120)])
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', darkened_validation=[], sample_frequency=0)
+    trainer.net = FillsPadding(3)
+    scores, _ = trainer.eval_epoch(1)
+    assert scores[MACRO] == 1 and scores['Mean Band-Well Dice Score'] < 0.9
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize('cleanup_metric, kept', [(MACRO, {3, 4, 6}), ('Mean Band-Well Dice Score', {1, 2, 3, 6})])
+def test_cleanup_keeps_the_best_epoch(make_gel_set, tmp_path, monkeypatch, cleanup_metric, kept):
+    from gelgenie.segmentation.helper_functions.training_logs import select_epoch
+    image_dir, mask_dir, _ = make_gel_set(n=1)
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', epochs=6, model_cleanup_frequency=6,
+                           selection_metric=MACRO, model_cleanup_metric=cleanup_metric)
+    macro, historical = [np.nan, 0.5, 0.9, 0.7, 0.2, 0.1], [0.9, 0.8, 0.1, 0.2, 0.3, 0.4]
+    monkeypatch.setattr(trainer, 'eval_epoch', lambda epoch: (
+        {MACRO: macro[epoch - 1], 'Mean Band-Well Dice Score': historical[epoch - 1]}, {}))
+    trainer.full_training()
+    run = tmp_path / 'runs' / 'run'
+    assert {p.stem for p in (run / 'checkpoints').iterdir()} == {f'checkpoint_epoch_{e}' for e in kept}  # 6 is the latest
+    assert select_epoch(str(run), 'best') == 3
+
+
+@pytest.mark.slow
+def test_plateau_scheduler_follows_the_selection_metric(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(n=1)
+    trainer = make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', scheduler_type='ReduceLROnPlateau', selection_metric=MACRO)
+    trainer._step_scheduler({MACRO: 0.7, 'Mean Band-Well Dice Score': 0.1})
+    assert trainer.scheduler.best == 0.7
+
+
+def test_unknown_selection_metric_raises(make_gel_set, tmp_path):
+    image_dir, mask_dir, _ = make_gel_set(n=1)
+    with pytest.raises(RuntimeError, match='selection_metric'):
+        make_trainer(image_dir, mask_dir, 3, tmp_path / 'runs', selection_metric='Macro Dice')

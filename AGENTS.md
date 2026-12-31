@@ -126,7 +126,9 @@ run is stage 0). A plain resume stays in the checkpoint's stage. Each log row ha
 writes its own `training_logs/training_stats*.csv`. `helper_functions/training_logs.py` reads all of them and
 translates old column names (`Dice Score` → `Mean Band-Well Dice Score`). `select_epoch` / `model_eval_load` accept an
 epoch number, `best` (latest fine-tuning round), `best_all_stages` or `best_from_<N>`. Every `best` option only considers
-epochs with a saved checkpoint and maximises validation Mean Band-Well Dice.
+epochs with a saved checkpoint and maximises the `[training] selection_metric` saved in the experiment's latest config (default, and for
+older experiments: Mean Band-Well Dice). Checkpoint cleanup never
+deletes the session's best epoch by that metric.
 
 ## Java component (`qupath-gelgenie/`)
 
@@ -213,7 +215,9 @@ Class indices: **0 = background, 1 = Gel Band, 2 = Well**. Both components take 
   `well`, and for band + well models `mean_band_well` (the mean of the two class values) and `merged_foreground`
   (bands and wells as one class). Dice, recall and Hausdorff distances are NaN when the ground truth lacks the class,
   and precision is NaN without predictions. Means skip NaN and report n. Training validation keeps its own eps convention
-  (an empty class scores 1), so old logs stay comparable.
+  (an empty class scores 1), so old logs stay comparable. The `Macro ... Dice Score` columns instead share their code with evaluation
+  (`segmentation_metrics.macro_dice`, `metrics/macro_dice/`): each class averaged over the gels that have it, then over classes.
+  False wells in gels known to have none do not affect it; they are logged separately (`object_metrics.false_objects_in_empty_gels`).
 - **Python — benchmarks:** `main` (15 test gels) is the number to report. `most_difficult_gels` (10 test and
   validation gels, a fixed list partly picked for low scores) and the darkened gels are for choosing between ideas. Faint
   bands (contrast below 2% of the file's range) and darkening use the raw grey levels, before normalisation, so models with

@@ -8,6 +8,7 @@ import copy
 from rich import print as rprint
 
 from gelgenie.segmentation.helper_functions.segments import complete_model_config
+from gelgenie.segmentation.helper_functions.training_logs import current_metric_name, selection_metric_choices
 
 training_folder = os.path.abspath(os.path.join(__file__, os.path.pardir))
 defaults_folder = os.path.join(training_folder, 'config_files', 'defaults')
@@ -140,6 +141,10 @@ def environment_checks(params):
     seed = params['training']['seed']
     if seed is not False and (isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2 ** 32):
         raise RuntimeError(f'seed must be a whole number from 0 to 2^32 - 1, or false for a different run each time, got {seed}.')
+
+    metric, choices = params['training']['selection_metric'], selection_metric_choices(params['model']['segments'])
+    if current_metric_name(metric) not in choices:
+        raise RuntimeError(f'selection_metric {metric} not recognised, choose one of: {", ".join(choices)}')
 
     # the device is picked when training starts (devices.select_device), with a fallback if it is unavailable
 
