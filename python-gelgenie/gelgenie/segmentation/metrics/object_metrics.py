@@ -13,6 +13,9 @@ faint bands; these scores count each band or well once.
     bands count as faint for every model.
 
 A predicted object that covers several labelled bands counts as finding all of them: merged bands are not penalised.
+
+Dice is undefined in a gel without any labelled wells, so false wells in these gels are also counted separately
+(false_objects_in_empty_gels).  Gels with band-only (B_) masks are not among them: their wells are unknown, not absent.
 """
 
 from dataclasses import dataclass
@@ -73,26 +76,42 @@ def count_found_objects(prediction, labelled, segments):
     :param prediction: Label map in the shared labels (2D)
     :param labelled: find_labelled_objects() of the gel
     :param segments: What the model segments
-    :return: list of dicts, one per class: class, labelled, found, predicted, false and, for bands, faint, faint_found
+    :return: list of dicts, one per class: class, labelled, found, predicted, false, gt_pct and pred_pct (labelled and predicted
+             share of the gel's area, in %) and, for bands, faint, faint_found
     """
     rows = []
     for name in (s for s in KNOWN_SEGMENTS if s in segments):
         objects, predicted = labelled[name], prediction == SHARED_LABELS[name]
         flat = objects.labels.ravel()
-        cover = np.bincount(flat, weights=predicted.ravel()) / np.maximum(np.bincount(flat), 1)
+        # counting only the selected pixels is much faster than bincount with weights
+        size = np.bincount(flat)
+        cover = np.bincount(flat[predicted.ravel()], minlength=len(size)) / np.maximum(size, 1)
         found = cover[objects.ids] >= FOUND_COVER
 
         predicted_flat = ndi.label(predicted)[0].ravel()
         area = np.bincount(predicted_flat)
-        overlap = np.bincount(predicted_flat, weights=flat > 0) / np.maximum(area, 1)
+        overlap = np.bincount(predicted_flat[flat > 0], minlength=len(area)) / np.maximum(area, 1)
         counted = area >= MIN_AREA
         counted[0] = False  # the background
         row = {'class': name, 'labelled': len(objects.ids), 'found': int(found.sum()),
-               'predicted': int(counted.sum()), 'false': int((counted & (overlap < FALSE_OVERLAP)).sum())}
+               'predicted': int(counted.sum()), 'false': int((counted & (overlap < FALSE_OVERLAP)).sum()),
+               'gt_pct': 100.0 * np.count_nonzero(flat) / flat.size, 'pred_pct': 100.0 * np.count_nonzero(predicted) / flat.size}
         if objects.faint is not None:
             row.update(faint=int(objects.faint.sum()), faint_found=int((found & objects.faint).sum()))
         rows.append(row)
     return rows
+
+
+def false_objects_in_empty_gels(table):
+    """
+    False objects of one class in the gels that are known not to have any (no labelled pixels).
+    :param table: DataFrame with the class's rows of count_found_objects(), one per gel that can be scored on it
+    :return: dict with empty_gels (their number), empty_gels_with_false, false_per_empty_gel (mean number of false objects) and
+             false_area_pct (mean share of their area predicted as the class, in %; includes objects below MIN_AREA)
+    """
+    empty = table[table['gt_pct'] == 0]
+    return {'empty_gels': len(empty), 'empty_gels_with_false': int((empty['false'] > 0).sum()),
+            'false_per_empty_gel': empty['false'].mean(), 'false_area_pct': empty['pred_pct'].mean()}
 
 
 def percentage(part, total):

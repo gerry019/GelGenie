@@ -21,9 +21,14 @@ Empty-mask rules (the same in every group):
   * Means over images skip NaN values, and the number of images behind each mean is reported with it.
   * mean_band_well values are NaN when either class value is NaN, so an image without wells drops out of the
     combined mean instead of counting as its band score alone.
+
+Macro Dice (macro_dice, used by both training validation and evaluation): the mean Dice of each class over the gels that have
+that class, then the mean of the class means.  Unlike mean_band_well, the band score also counts gels without well labels.
+It belongs to a set of gels, so it has no per-gel value.
 """
 
 import numpy as np
+import pandas as pd
 from scipy.spatial import cKDTree
 from skimage.segmentation import find_boundaries
 
@@ -50,6 +55,25 @@ def confusion_counts(pred, gt):
 def dice(tp, fp, fn):
     """Binary Dice from confusion counts; NaN when the ground truth is empty."""
     return float('nan') if tp + fn == 0 else 2 * tp / (2 * tp + fp + fn)
+
+
+def class_dice_scores(pred, gt, segments):
+    """Dice of each class of `segments` in one gel (label maps in the shared labels, without padding): {class: Dice or NaN}."""
+    return {name: dice(*confusion_counts(pred == SHARED_LABELS[name], gt == SHARED_LABELS[name])[:3]) for name in segments}
+
+
+def macro_dice(class_scores):
+    """
+    Combines the Dice of many gels into one score (see module docstring).
+    :param class_scores: {class: Dice of every gel}, with NaN where the class cannot be scored
+    :return: {class: mean Dice} plus 'foreground', the mean of the class means.  A class without any scored gels is NaN and
+             left out of 'foreground'.
+    """
+    def mean(values):  # without the NaN values; NaN if there are no others
+        return float(pd.Series(list(values), dtype=float).mean())
+
+    means = {name: mean(values) for name, values in class_scores.items()}
+    return {**means, 'foreground': mean(means.values())}
 
 
 def precision_recall_f1(tp, fp, fn):

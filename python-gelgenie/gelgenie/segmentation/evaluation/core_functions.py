@@ -23,6 +23,7 @@ Output layout of evaluate() (segment() writes the first two):
                                                                               file one method made for one gel
                                                                               (see evaluation_figures.save_label_maps)
     metrics/<group>/per_image.csv, summary.csv, summary.md, by_dataset.csv   one folder per metric group
+    metrics/macro_dice/summary.csv                                            mean Dice per class, then over classes
     metrics/objects_found/per_image.csv, summary.csv                          bands and wells found (object_metrics)
     metrics/darkened/per_image.csv, summary.csv                               only with darkening: Dice on darker gels
     comparison_table.md                                                       all groups side by side
@@ -42,12 +43,13 @@ from gelgenie.segmentation.evaluation.models import ImageSettings, describe, ima
 from gelgenie.segmentation.evaluation.predict import predict, unpad_slices
 from gelgenie.segmentation.evaluation.run_folder import write_run_info
 from gelgenie.segmentation.evaluation.tables import (benchmark_markdown, comparison_markdown, summarise_darkened,
-                                                    summarise_objects, write_extra_tables, write_group_tables)
+                                                    summarise_objects, write_extra_tables, write_group_tables,
+                                                    write_macro_dice)
 from gelgenie.segmentation.evaluation.test_sets import select_gel_sets
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
 from gelgenie.segmentation.helper_functions.segments import KNOWN_SEGMENTS, scored_segments, to_model_labels, to_shared_labels
 from gelgenie.segmentation.metrics.object_metrics import count_found_objects, find_labelled_objects
-from gelgenie.segmentation.metrics.segmentation_metrics import GROUPS, score_image
+from gelgenie.segmentation.metrics.segmentation_metrics import GROUPS, class_dice_scores, score_image
 from gelgenie.segmentation.plotting.evaluation_figures import (class_colours, display_stretch, save_comparison_figure,
                                                                save_label_maps)
 
@@ -111,8 +113,7 @@ def _panel_title(method, scores):
 def _darkened_scores(method, dataset, index, gt, factor, device, tta, scored):
     """Dice of the scored classes (bands and wells) of a model on a darkened copy of a gel."""
     prediction = predict(method, dataset.darkened(factor)[index], None, device, tta)
-    scores = score_image(prediction.labels, gt, scored, hausdorff=False)
-    return {f'{name}_dice': scores[name]['dice'] for name in scored}
+    return {f'{name}_dice': value for name, value in class_dice_scores(prediction.labels, gt, scored).items()}
 
 
 def _run(methods, gel_sets, output_folder, score, tta, percentile_norm, minmax_norm, device, colours, figures,
@@ -229,6 +230,7 @@ def evaluate(methods, gel_sets, output_folder, tta=False, percentile_norm=None, 
     labels = [m.label for m in methods]
     metrics_folder = os.path.join(output_folder, 'metrics')
     tables = {group: write_group_tables(metrics_folder, group, rows[group], labels) for group in GROUPS if rows[group]}
+    write_macro_dice(metrics_folder, tables, labels)
     for name, summarise_rows in (('objects_found', summarise_objects), ('darkened', summarise_darkened)):
         if rows[name]:
             tables[name] = write_extra_tables(metrics_folder, name, rows[name], summarise_rows)

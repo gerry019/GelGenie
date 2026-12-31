@@ -16,14 +16,15 @@ import tifffile
 import toml
 from PIL import Image
 
-from conftest import ThresholdModel
+from conftest import ThresholdModel, synthetic_mask
 from gelgenie.segmentation.evaluation.core_functions import evaluate, evaluate_benchmarks, segment
 from gelgenie.segmentation.evaluation.legacy_paper_functions import segment_and_plot, segment_and_quantitate
 from gelgenie.segmentation.evaluation.models import ImageSettings, classical_methods, load_model, model_method
 from gelgenie.segmentation.evaluation.run_folder import prepare_run_folder
 from gelgenie.segmentation.evaluation.test_sets import GelSet, gel_sets_from_folders, select_gel_sets
 from gelgenie.segmentation.helper_functions.segments import resolve_segments, to_model_labels, to_shared_labels
-from gelgenie.segmentation.metrics.segmentation_metrics import hausdorff_distances, metric_groups, score_class, score_image
+from gelgenie.segmentation.metrics.segmentation_metrics import (class_dice_scores, hausdorff_distances, macro_dice, metric_groups,
+                                                                  score_class, score_image)
 
 
 # ---------------------------------------------------------------- metrics
@@ -116,6 +117,54 @@ def test_mean_band_well_is_undefined_without_ground_truth_wells():
 
 # ---------------------------------------------------------------- segments
 
+def test_macro_dice_averages_each_class_over_the_gels_that_have_it():
+    gt = np.zeros((20, 20), np.uint8)
+    gt[2:4, :10], gt[10:14, :10] = 2, 1
+    missed_well = np.where(gt == 2, 0, gt)
+    band_gel = np.where(gt == 2, 0, gt)  # a gel without wells
+    false_well = band_gel.copy()
+    false_well[0, 0] = 2
+    half_band = np.zeros_like(gt)
+    half_band[10:12, :10] = 1  # Dice 2/3
+
+    assert class_dice_scores(missed_well, gt, ['band', 'well']) == {'band': 1, 'well': 0}
+    assert np.isnan(class_dice_scores(false_well, band_gel, ['well'])['well'])
+    assert np.isnan(class_dice_scores(gt, np.zeros_like(gt), ['band'])['band'])
+
+    def score(empty_gel_prediction):
+        gels = [(gt, gt, ['band', 'well']), (missed_well, gt, ['band', 'well']),
+                (empty_gel_prediction, band_gel, ['band', 'well']),
+                (half_band, band_gel, ['band'])]  # the last one has a band-only mask
+        scores = {'band': [], 'well': []}
+        for pred, truth, scored in gels:
+            for name, value in class_dice_scores(pred, truth, scored).items():
+                scores[name].append(value)
+        return macro_dice(scores)
+
+    expected = {'band': (3 + 2 / 3) / 4, 'well': 0.5, 'foreground': ((3 + 2 / 3) / 4 + 0.5) / 2}
+    assert score(band_gel) == pytest.approx(expected)
+    assert score(false_well) == score(band_gel)  # a false well where there are none does not count
+    assert macro_dice({'band': [0.5], 'well': [np.nan]})['foreground'] == 0.5
+
+
+def test_false_wells_in_gels_without_wells(make_gel_set, tmp_path):
+    from gelgenie.segmentation.metrics.object_metrics import false_objects_in_empty_gels
+    table = pd.DataFrame({'gt_pct': [0, 0, 1], 'pred_pct': [2, 0, 5], 'false': [3, 0, 9]})
+    assert false_objects_in_empty_gels(table) == {'empty_gels': 2, 'empty_gels_with_false': 1,
+                                                         'false_per_empty_gel': 1.5, 'false_area_pct': 1}
+
+    image_dir, mask_dir, names = make_gel_set(n=3, band_only=1)
+    tifffile.imwrite(mask_dir / f'{names[2]}.tif', synthetic_mask(wells=False))  # now its three visible wells are false
+    evaluate([model_method(ThresholdModel(3), 'm')], [GelSet('set', str(image_dir), str(mask_dir))], str(tmp_path / 'out'),
+             figures=False)
+    summary = pd.read_csv(tmp_path / 'out/metrics/objects_found/summary.csv').set_index('class').loc['well']
+    assert (summary['empty_gels'], summary['empty_gels_with_false'], summary['false_per_empty_gel']) == (1, 1, 3)
+    macro = pd.read_csv(tmp_path / 'out/metrics/macro_dice/summary.csv').set_index('class')
+    assert macro['dice'].tolist() == [1, 1, 1] and macro.loc[['band', 'well'], 'n'].tolist() == [3, 1]
+    text = (tmp_path / 'out' / 'comparison_table.md').read_text()
+    assert '| Gels without wells: with false wells | 1/1 (100.0%) |' in text and '| Macro Well Dice | 1.000 (n=1) |' in text
+
+
 def test_segments_defaults_and_label_conversion():
     assert resolve_segments(None, 2) == ['band'] and resolve_segments(None, 3) == ['band', 'well']
     labels = gel_labels()
@@ -159,6 +208,8 @@ def test_objects_found_hand_calculated():
     pred[80:86, 20:50] = 2  # wrong class: the faint band is missed, and this is a false well
     pred[50:56, 80:110] = 1  # nothing there: false
     bands, wells = count_found_objects(pred, find_labelled_objects(gt, grey), ['band', 'well'])
+    areas = [(row.pop('gt_pct'), row.pop('pred_pct')) for row in (bands, wells)]
+    assert np.allclose(areas, np.array([(545, 360), (120, 180)]) / 144)  # % of 120 x 120 pixels
     assert bands == {'class': 'band', 'labelled': 3, 'found': 1, 'predicted': 3, 'false': 1, 'faint': 1, 'faint_found': 0}
     assert wells == {'class': 'well', 'labelled': 1, 'found': 0, 'predicted': 1, 'false': 1}
 
@@ -288,8 +339,8 @@ def test_segment_and_quantitate_with_a_perfect_model(make_gel_set, tmp_path, num
                            num_classes=num_classes, model_outputs=True)
     assert read_summary(output, 'band').loc[('model', 'dice'), 'mean'] == pytest.approx(1.0)
     groups = sorted(p.name for p in (output / 'metrics').iterdir())
-    assert groups == (['band', 'objects_found'] if num_classes == 2
-                      else ['band', 'mean_band_well', 'merged_foreground', 'objects_found', 'well'])
+    assert groups == (['band', 'macro_dice', 'objects_found'] if num_classes == 2
+                      else ['band', 'macro_dice', 'mean_band_well', 'merged_foreground', 'objects_found', 'well'])
     for name in names:
         saved = tifffile.imread(model_output(output, 'model', name, '_raw_mask.tif'))
         assert np.array_equal(saved, tifffile.imread(mask_dir / f'{name}.tif'))

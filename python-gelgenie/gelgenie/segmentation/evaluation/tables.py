@@ -10,10 +10,13 @@ metrics.segmentation_metrics) gets its own folder under metrics/:
     left out, so n can differ between metrics);
   * by_dataset.csv: means per method and dataset.
 
-Two more folders hold scores that are not per-pixel metrics of one gel:
+Three more folders hold scores that are not per-pixel metrics of one gel:
 
+  * macro_dice/summary.csv: Dice per class over the gels that have the class, and the mean of the class means ('foreground';
+    segmentation_metrics.macro_dice).  Training validation logs the same scores;
   * objects_found/: labelled bands and wells found, faint bands found and false objects (metrics.object_metrics).
-    per_image.csv has one row per method, gel and class; summary.csv adds up the counts of all gels;
+    per_image.csv has one row per method, gel and class; summary.csv adds up the counts of all gels, and
+    has the false objects in gels known to have none of a class (object_metrics.false_objects_in_empty_gels);
   * darkened/: Dice on darkened copies of the gels (evaluate(darkening=...)); 'darkened' = 1 is the original gel.
     per_image.csv has one row per method, gel and factor; summary.csv the means over gels.
 
@@ -27,8 +30,10 @@ import numpy as np
 import pandas as pd
 
 from gelgenie.segmentation.helper_functions.general_functions import create_dir_if_empty
-from gelgenie.segmentation.metrics.object_metrics import FAINT_CONTRAST, percentage
-from gelgenie.segmentation.metrics.segmentation_metrics import GROUP_TITLES, GROUPS, METRIC_TITLES, SUMMARY_METRICS
+from gelgenie.segmentation.helper_functions.segments import KNOWN_SEGMENTS
+from gelgenie.segmentation.metrics.object_metrics import FAINT_CONTRAST, false_objects_in_empty_gels, percentage
+from gelgenie.segmentation.metrics.segmentation_metrics import (GROUP_TITLES, GROUPS, METRIC_TITLES, SUMMARY_METRICS,
+                                                                  macro_dice)
 
 
 def summarise(table, metrics=SUMMARY_METRICS):
@@ -102,14 +107,53 @@ def write_group_tables(metrics_folder, group, rows, methods=None):
     return table
 
 
+def summarise_macro_dice(tables, methods):
+    """
+    Macro Dice of each method: columns method, class ('band', 'well', 'foreground'), dice and n (gels scored for the class).
+    :param tables: {group: per-image DataFrame}
+    """
+    rows = []
+    for method in methods:
+        scores = {name: tables[name].loc[tables[name]['method'] == method, 'dice'] for name in KNOWN_SEGMENTS if name in tables}
+        scores = {name: values for name, values in scores.items() if len(values)}
+        rows += [{'method': method, 'class': name, 'dice': value,
+                  'n': int(scores[name].notna().sum()) if name in scores else None}
+                 for name, value in macro_dice(scores).items()]
+    table = pd.DataFrame(rows, columns=['method', 'class', 'dice', 'n'])
+    return table.astype({'n': 'Int64'})  # the foreground mean has no number of gels of its own
+
+
+def write_macro_dice(metrics_folder, tables, methods):
+    """Writes macro_dice/summary.csv."""
+    folder = os.path.join(metrics_folder, 'macro_dice')
+    create_dir_if_empty(folder)
+    summarise_macro_dice(tables, methods).to_csv(os.path.join(folder, 'summary.csv'), index=False)
+
+
+def macro_dice_text_table(tables, methods):
+    """Macro Dice per class (rows) x methods (columns), as text with the number of gels."""
+    summary = summarise_macro_dice(tables, methods).set_index(['method', 'class'])
+    names = [name for name in (*KNOWN_SEGMENTS, 'foreground') if name in summary.index.get_level_values('class')]
+
+    def text(method, name):
+        if (method, name) not in summary.index:
+            return 'n/a'
+        dice, n = summary.loc[(method, name)]
+        return mean_sd_text(dice, np.nan, 1) + ('' if pd.isna(n) or pd.isna(dice) else f' (n={int(n)})')
+
+    return pd.DataFrame({m: [text(m, name) for name in names] for m in methods},
+                        index=[f'Macro {name.capitalize()} Dice' for name in names])
+
+
 def summarise_objects(table):
     """Objects found per method and class, with the counts of all gels added up."""
     counts = ['labelled', 'found', 'faint', 'faint_found', 'predicted', 'false']
+    empty = [false_objects_in_empty_gels(rows) for _, rows in table.groupby(['method', 'class'], sort=False)]
     table = table.reindex(columns=['method', 'class'] + counts)  # a well-only model has no faint columns
     summary = table.groupby(['method', 'class'], sort=False)[counts].sum().astype(int).reset_index()
     summary['found_pct'] = [percentage(f, n) for f, n in zip(summary['found'], summary['labelled'])]
     summary['faint_found_pct'] = [percentage(f, n) for f, n in zip(summary['faint_found'], summary['faint'])]
-    return summary
+    return pd.concat([summary, pd.DataFrame(empty)], axis=1)
 
 
 def summarise_darkened(table):
@@ -146,7 +190,15 @@ def objects_text_table(table, methods):
                 continue
             row = summary.loc[(method, name)]
             text[method].append(str(int(row[count])) if total is None else _found_text(int(row[count]), int(row[total])))
-    return pd.DataFrame(text, index=list(rows))
+    objects = pd.DataFrame(text, index=list(rows))
+    wells = summary[summary.index.get_level_values('class') == 'well'].droplevel('class')
+    if (wells['empty_gels'] > 0).any():  # gels known to have no wells
+        extra = {m: [_found_text(int(row['empty_gels_with_false']), int(row['empty_gels'])),
+                     f'{row["false_per_empty_gel"]:.2f}', f'{row["false_area_pct"]:.3f}%'] for m, row in wells.iterrows()}
+        objects = pd.concat([objects, pd.DataFrame({m: extra.get(m, ['n/a'] * 3) for m in methods}, index=[
+            'Gels without wells: with false wells', 'Gels without wells: false wells per gel',
+            'Gels without wells: area predicted as well'])])
+    return objects
 
 
 def darkened_text_table(table, methods):
@@ -170,6 +222,7 @@ def benchmark_markdown(results, title, methods):
         parts = [pd.DataFrame({m: [mean_sd_text(tables[g].loc[tables[g]['method'] == m, 'dice'].mean(), np.nan, 1)]
                                for m in methods}, index=[f'{GROUP_TITLES[g]} Dice'])
                  for g in ('band', 'well', 'mean_band_well') if g in tables]
+        parts.append(macro_dice_text_table(tables, methods).tail(1))  # the foreground
         parts.append(objects_text_table(tables['objects_found'], methods))
         if 'darkened' in tables:
             dark = darkened_text_table(tables['darkened'], methods)
@@ -179,7 +232,7 @@ def benchmark_markdown(results, title, methods):
     return text
 
 
-def comparison_markdown(tables, title, methods=None):
+def comparison_markdown(tables, title, methods):
     """
     One markdown page with a section per metric group (metrics as rows, methods as columns).  A method only appears
     in the groups it is scored in, e.g. a band-only model only in the Band section.
@@ -191,13 +244,16 @@ def comparison_markdown(tables, title, methods=None):
         if group not in tables:
             continue
         table = tables[group]
-        group_methods = [m for m in (methods or dict.fromkeys(table['method'])) if m in set(table['method'])]
+        group_methods = [m for m in methods if m in set(table['method'])]
         text += f'\n## {GROUP_TITLES[group]}\n\n' + to_markdown(summary_text_table(table, methods=group_methods)) + '\n'
+    text += ('\n## Macro Dice\n\nMean Dice of each class over the gels that have it (n), and the mean of these class means '
+             '(foreground).  Training validation uses the same calculation.\n\n'
+             + to_markdown(macro_dice_text_table(tables, methods)) + '\n')
     if 'objects_found' in tables:
         table = tables['objects_found']
         text += (f'\n## Bands and wells found\n\nTotals over all gels.  Faint: contrast below {FAINT_CONTRAST:.0%} of '
                  f'the full range of the image file.  False: predicted where nothing is labelled.\n\n'
-                 + to_markdown(objects_text_table(table, methods or list(dict.fromkeys(table['method'])))) + '\n')
+                 + to_markdown(objects_text_table(table, methods)) + '\n')
     if 'darkened' in tables:
         table = tables['darkened']
         text += ('\n## Darkened gels\n\nMean Dice on darkened copies of the same gels.  A model that copes with any '
